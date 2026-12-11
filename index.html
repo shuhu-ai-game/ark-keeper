@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARK Keeper</title>
+<meta name="description" content="ARK: Survival Ascended の建築物・恐竜の消滅タイマーを、個人やトライブで共有して管理する非公式ツール">
+<meta name="theme-color" content="#0b111a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ARK Keeper">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b111a;--panel:#121b27;--line:#22303f;--ink:#e6edf3;--sub:#8fa1b3;--acc:#2ec4b6;--ok:#3ccf7a;--warn:#f2c94c;--bad:#ff5a5a;--crit:#b3122e;--dead:#5c6773}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+.num{font-family:"Chakra Petch","Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#182433;padding:0 16px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);color:#04201d;border-color:var(--acc);font-weight:700}
+button.danger{background:transparent;border-color:#6b2a33;color:#ff9b9b}
+button:disabled{opacity:.4;cursor:not-allowed}
+input,select,textarea{background:#0e1621;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+.small{font-size:13px;color:var(--sub)}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.w90{width:90px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* 参加・作成画面 */
+.gate{max-width:560px;margin:0 auto;padding:32px 16px}
+.gate h1{font-size:30px;line-height:1.1;margin:12px 0 4px}
+.gate .panel{margin-top:14px}
+
+/* ヘッダー */
+header{padding:16px max(4vw,16px) 8px;max-width:1240px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:10px}
+.brand b{font-size:20px}
+#teamSel{width:auto;min-width:220px;font-weight:700;background:#14303a;border-color:var(--acc)}
+body.personal #teamSel{background:#2a2414;border-color:#8a7232}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.stat b{display:block;font-size:26px;line-height:1.1}
+.stat span{font-size:13px;color:var(--sub)}
+.notice{margin:10px 0 0;font-size:14px;color:#ffd9a0;background:#2a1f0e;border:1px solid #5a4219;border-radius:10px;padding:8px 12px}
+nav{display:flex;gap:6px;overflow-x:auto;margin-top:12px}
+nav button{flex:none;background:transparent}
+nav button[aria-current=true]{background:#14303a;border-color:var(--acc);color:var(--acc);font-weight:700}
+body.personal .teamonly{display:none!important}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}#teamSel{min-width:0;width:100%}}
+
+/* 本体 */
+main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}
+.bar select{width:auto;flex:1 1 160px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:14px;padding:14px;display:grid;gap:8px}
+.card.sel{outline:2px solid var(--acc)}
+.chead{display:flex;gap:10px;align-items:flex-start}
+.chead svg{flex:none}
+.chead h3{margin:0;font-size:17px;line-height:1.3}
+.where{font-size:13px;color:var(--sub)}
+.badge{margin-left:auto;flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--c);color:#0b111a;white-space:nowrap}
+.badge.crit{color:#fff}
+.remain{font-size:34px;font-weight:700;line-height:1.1;color:var(--c);white-space:nowrap}
+.remain small{font-size:15px;color:var(--sub);font-weight:500;margin:0 6px 0 2px}
+.prog{height:8px;background:#0e1621;border-radius:99px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--c)}
+.meta{font-size:13px;color:var(--sub);display:grid;gap:2px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.acts label{display:flex;align-items:center;gap:6px;font-size:14px;margin-right:auto;min-height:44px}
+.acts input[type=checkbox]{width:22px;height:22px;min-height:0}
+.empty{text-align:center;color:var(--sub);padding:40px 16px;border:1px dashed var(--line);border-radius:14px}
+.bulk{position:sticky;bottom:12px;margin-top:14px;display:none;gap:10px;align-items:center;justify-content:space-between;background:#14303a;border:1px solid var(--acc);border-radius:14px;padding:10px 14px;flex-wrap:wrap}
+.bulk.on{display:flex}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.panel h2{margin:0 0 4px;font-size:20px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;align-items:end}
+.form label,.field{display:grid;gap:4px;font-size:14px;color:var(--sub)}
+.form .wide{grid-column:1/-1}
+.addt{border-top:1px solid var(--line);padding-top:12px}
+.trow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0}
+.trow.top0{border:0;padding-top:0}
+.dur{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.dur label{display:grid;gap:4px;font-size:14px;color:var(--sub)}
+.hist{display:grid;gap:8px}
+.hrow{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:4px;font-size:14px}
+.hrow .k{font-weight:700}
+.kind{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);margin-right:6px}
+.codebox{font-size:34px;font-weight:700;letter-spacing:.12em;color:var(--acc)}
+
+/* モーダル */
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+.modal.on{display:flex}
+.box{background:#101925;border:1px solid var(--line);border-radius:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:18px}
+.box h2{margin:0 0 10px;font-size:20px}
+.kv{display:grid;grid-template-columns:8em 1fr;gap:4px 10px;font-size:15px;margin:0 0 12px}
+.kv dt{color:var(--sub)}.kv dd{margin:0}
+.ulist{padding-left:1.2em;margin:0;display:grid;gap:8px}
+.chk{display:flex;gap:10px;align-items:flex-start;background:#14303a;border-radius:10px;padding:12px;margin:12px 0;font-weight:700}
+.chk input{width:24px;height:24px;min-height:0;flex:none;margin-top:2px}
+.mbtn{display:flex;gap:8px;justify-content:space-between;margin-top:14px}
+.err{color:#ff9b9b;font-size:14px;min-height:1em}
+</style>
+</head>
+<body>
+
+<p id="loading" class="small" style="text-align:center;padding:48px 16px">読み込み中…</p>
+<!-- 参加・作成画面 -->
+<section class="gate" id="gate" hidden>
+  <svg width="48" height="48" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#14303a" stroke="#2ec4b6" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#2ec4b6" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+  <h1>チームに参加・作成</h1>
+  <p class="small">アカウント登録やパスワードはいりません。ARKのアカウント情報も使いません。</p>
+  <div class="panel"><label class="field">ニックネーム<input id="gNick" maxlength="20" placeholder="例：アサノ"></label></div>
+  <div class="panel">
+    <h2>招待コードで参加</h2>
+    <form class="form" id="joinForm"><label>招待コード（8文字）<input id="gCode" autocomplete="off" autocapitalize="characters" placeholder="例：K7QM2XPA"></label><button class="pri" type="submit">参加する</button></form>
+  </div>
+  <div class="panel">
+    <h2>新しくチームを作る</h2>
+    <form class="form" id="createForm"><label>チーム名<input id="gTeam" maxlength="30" placeholder="例：恐竜牧場トライブ"></label><button type="submit">作成する</button></form>
+  </div>
+  <p class="err" id="gErr"></p>
+  <button id="gBack" hidden>← 戻る</button>
+</section>
+
+<!-- アプリ本体 -->
+<div id="appView" hidden>
+<header>
+  <div class="top">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#14303a" stroke="#2ec4b6" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#2ec4b6" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+      <b>ARK Keeper</b>
+    </div>
+    <select id="teamSel" aria-label="個人・チームの切り替え"></select>
+    <div class="small"><b id="nickShow" style="color:var(--ink)"></b>（<span id="roleShow"></span>）　<span id="net"></span></div>
+  </div>
+  <p class="small" id="modeNote" style="margin:6px 0 0"></p>
+  <div class="stats">
+    <div class="stat"><b class="num" id="sBase">0</b><span>登録拠点</span></div>
+    <div class="stat"><b class="num" id="sNear" style="color:var(--bad)">0</b><span>24時間以内</span></div>
+    <div class="stat"><b class="num" id="sDead" style="color:var(--dead)">0</b><span>期限切れ</span></div>
+    <div class="stat teamonly"><b class="num" id="sMem">0</b><span>メンバー</span></div>
+  </div>
+  <p class="notice">⚠ アプリで更新を押しても、ARK本体のタイマーは更新されません。必ずゲーム内で更新してから記録してください。</p>
+  <nav>
+    <button data-v="timers" aria-current="true">タイマー</button>
+    <button data-v="bases">拠点</button>
+    <button data-v="history">更新履歴</button>
+    <button data-v="team" class="teamonly">チーム</button>
+    <button data-v="settings">設定</button>
+  </nav>
+</header>
+
+<main>
+<section id="v-timers">
+  <div class="bar">
+    <select id="fMap" aria-label="マップで絞り込み"></select>
+    <select id="fSort" aria-label="並び替え"><option value="due">期限が近い順</option><option value="base">拠点順</option></select>
+  </div>
+  <div class="grid" id="list"></div>
+  <div class="bulk" id="bulk"><span id="bulkTxt"></span><span class="row"><button id="bulkClear">選択解除</button><button class="pri" id="bulkGo">まとめて更新</button></span></div>
+</section>
+
+<section id="v-bases" hidden>
+  <div class="panel">
+    <h2 id="baseFormTitle">拠点を追加</h2>
+    <form class="form" id="baseForm">
+      <label>マップ<select id="bMap" required></select></label>
+      <label>公式サーバー番号<input id="bServer" inputmode="numeric" maxlength="10" required placeholder="例：2154"></label>
+      <label>拠点名<input id="bName" maxlength="40" required placeholder="例：本拠地"></label>
+      <label class="wide">メモ<input id="bMemo" maxlength="100" placeholder="例：入口は北側"></label>
+      <div class="wide row"><button class="pri" type="submit">保存</button><button type="button" id="baseCancel" hidden>キャンセル</button></div>
+    </form>
+    <p class="small" id="baseNote"></p>
+  </div>
+  <div id="baseList"></div>
+</section>
+
+<section id="v-history" hidden>
+  <p class="small" style="margin-top:0">更新履歴は誰にも消せません。取り消しも新しい記録として残ります。</p>
+  <div class="hist" id="histList"></div>
+</section>
+
+<section id="v-team" hidden>
+  <div class="panel">
+    <h2>招待コード</h2>
+    <div class="codebox num" id="code"></div>
+    <p class="small">このコードを知っている人だけがチームに参加できます。</p>
+    <div class="row"><button class="pri" id="copyCode">招待文をコピー</button><button class="danger" id="regen">コードを作り直す</button></div>
+  </div>
+  <div class="panel"><h2>メンバー</h2><div id="memList"></div></div>
+  <button class="danger" id="leave">このチームから脱退</button>
+</section>
+
+<section id="v-settings" hidden>
+  <div class="panel">
+    <h2>ニックネーム</h2>
+    <form class="form" id="nickForm"><label>表示名（今のチームでの名前）<input id="nickIn" maxlength="20"></label><button class="pri" type="submit">保存</button></form>
+    <p class="small" id="nickSaved"></p>
+  </div>
+  <div class="panel">
+    <h2>消滅期間のプリセット</h2>
+    <p class="small" style="margin:0 0 8px">公式サーバーの仕様変更に合わせて変えられます。ゲーム内の表示を優先してください。<span id="presetNote"></span></p>
+    <div id="presetList"></div>
+  </div>
+  <div class="panel">
+    <h2>バックアップ</h2>
+    <p class="small" style="margin:0 0 8px">今のデータを文字にしてコピーできます。メモ帳などに貼って保存してください。</p>
+    <textarea id="bk" rows="4" aria-label="バックアップ"></textarea>
+    <div class="row" style="margin-top:8px"><button id="bkCopy">データをコピー</button></div>
+  </div>
+  <p class="small">ARK Keeper はゲーム内のタイマーを手で記録する非公式の補助ツールです。ゲーム内での消滅を防ぐことを保証するものではありません。Studio Wildcard とは関係ありません。</p>
+</section>
+</main>
+</div>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box"></div></div>
+<noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
