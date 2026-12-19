@@ -1,19 +1,20 @@
 // ARK Keeper 共有版（第2段階）
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+import { getAuth, signInAnonymously, onAuthStateChanged, initializeAuth, inMemoryPersistence, updateCurrentUser, GoogleAuthProvider, linkWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import {
-  getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, setDoc as rawSet,
+  getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc as rawSet,
   writeBatch as rawBatch, runTransaction as rawTx, onSnapshot, query, orderBy, limit, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 
-const app = initializeApp({
+const CONFIG = {
   apiKey: "AIzaSyDw7fjXbEq1hKuAlc108R15QltVEOxW-Oc",
   authDomain: "ark-keeper.firebaseapp.com",
   projectId: "ark-keeper",
   storageBucket: "ark-keeper.firebasestorage.app",
   messagingSenderId: "903040536540",
   appId: "1:903040536540:web:53c663516da98332208919"
-});
+};
+const app = initializeApp(CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
@@ -21,7 +22,7 @@ const db = getFirestore(app);
 // チームの書類を変えたら、その書類に updatedAt を入れ、チームの「版」(ver) を1つ進める。
 // スマホアプリは版が変わったときだけ読みに行くので、これがないとアプリ側に変更が出ない。
 const TEAM_COLL = /^teams\/([^/]+)\/(members|bases|timers|gens|todos|chars)\/[^/]+$/;
-function tracked(w) {
+function tracked(w, d = db) {
   const vers = {}, teamWritten = new Set();
   const note = (ref, del) => {
     const p = ref.path.split('/'), m = TEAM_COLL.exec(ref.path);
@@ -34,10 +35,10 @@ function tracked(w) {
     set(ref, data) { w.set(ref, note(ref) ? { ...data, updatedAt: serverTimestamp() } : data); },
     update(ref, data) { w.update(ref, note(ref) ? { ...data, updatedAt: serverTimestamp() } : data); },
     delete(ref) { note(ref, true); w.delete(ref); },
-    finish() { for (const t in vers) if (!teamWritten.has(t)) w.update(doc(db, 'teams', t), vers[t]); }
+    finish() { for (const t in vers) if (!teamWritten.has(t)) w.update(doc(d, 'teams', t), vers[t]); }
   };
 }
-const writeBatch = () => { const b = rawBatch(db), t = tracked(b); t.commit = () => { t.finish(); return b.commit(); }; return t; };
+const writeBatch = (d = db) => { const b = rawBatch(d), t = tracked(b, d); t.commit = () => { t.finish(); return b.commit(); }; return t; };
 const runTransaction = (_, fn) => rawTx(db, async tx => { const t = tracked(tx); await fn(t); t.finish(); });
 const one = (op, ...a) => { const b = writeBatch(); b[op](...a); return b.commit(); };
 const setDoc = (ref, data) => one('set', ref, data), updateDoc = (ref, data) => one('update', ref, data), deleteDoc = ref => one('delete', ref);
@@ -125,7 +126,9 @@ const errText = e => {
 };
 
 /* ---------- 起動・ログイン ---------- */
+let switching = false;   // アカウントの切りかえ中は、途中で読みこみ直さない
 onAuthStateChanged(auth, async user => {
+  if (switching) return;
   if (!user) { try { await signInAnonymously(auth); } catch (e) { showGate(`ログインできませんでした：${errText(e)}`); } return; }
   uid = user.uid;
   await syncClock();
@@ -923,8 +926,104 @@ $('#leave').addEventListener('click', () => {
   });
 });
 
+/* ---------- Googleアカウント（PCとスマホで同じデータを使う） ---------- */
+const googleOf = u => u?.providerData.find(p => p.providerId === 'google.com');
+function renderAccount() {
+  const g = googleOf(auth.currentUser);
+  $('#accText').textContent = g ? `${g.email || 'Googleアカウント'} とつながっています。ほかの端末でも同じGoogleアカウントでログインすると、同じデータが使えます。`
+    : 'Googleでログインすると、PCとスマホで同じデータが使えます。今のデータはそのまま残ります。ログインしなくても、今までどおり使えます。';
+  $('#gLogin').hidden = !!g; $('#gLogout').hidden = !g;
+}
+async function switchAccount(fn) {
+  switching = true; stopListening();
+  try { await fn(); store.set('ak.team', ''); } finally { location.reload(); }
+}
+// 別の端末で使っているGoogleアカウントへ切りかえる。この端末の記録は、先にそのアカウントへ写す
+function askMerge(cred) {
+  openModal(`<h2>別の端末のデータに切りかえます</h2><p>このGoogleアカウントは、別の端末で使われています。この端末に記録があれば、そのアカウントに足してから切りかえます。参加中のチームも引きつぎます。</p>
+    <p class="small">個人の更新履歴は引きつがれません。両方の端末に同じ拠点を登録していると2つ並ぶので、いらないほうを消してください。</p>
+    <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">まとめて切りかえる</button></div>`,
+  box => box.querySelector('#go').addEventListener('click', async ev => {
+    const go = ev.currentTarget, err = box.querySelector('#mErr'); if (go.disabled) return;
+    if (!online()) { err.textContent = 'オフラインのため切りかえられません。'; return; }
+    go.disabled = true; err.textContent = 'まとめています…（画面を閉じないでください）';
+    try {
+      await loadMyTeams(); if (!teamsLoaded) throw { code: 'unavailable' };
+      const app2 = initializeApp(CONFIG, 'google-' + Date.now()), auth2 = initializeAuth(app2, { persistence: inMemoryPersistence });
+      const u2 = (await signInWithCredential(auth2, cred)).user;
+      await mergeInto(getFirestore(app2), u2.uid);
+      await switchAccount(() => updateCurrentUser(auth, u2));
+    } catch (e) { err.textContent = `切りかえられませんでした。この端末の記録はそのままです。${errText(e)}`; go.disabled = false; }
+  }));
+}
+// 今の uid の記録を uid2 に写す。途中で失敗しても、もう一度やれば続きから（写したものは同じIDなので二重にならない）
+async function mergeInto(db2, uid2) {
+  const list = async (d, ...p) => (await getDocsFromServer(collection(d, ...p))).docs;
+  const teams2 = (await list(db2, 'users', uid2, 'teams')).map(d => ({ id: d.id, ...d.data() }));
+  let pid = teams2.find(t => t.personal)?.id;
+  const nick0 = store.get('ak.nick') || 'わたし', left = [];
+  if (!pid) {
+    pid = newId(); const b = writeBatch(db2);
+    b.set(doc(db2, 'teams', pid), { name: '個人の管理', code: newCode(), personal: true, createdBy: uid2, createdAt: serverTimestamp(), presets: DEF_PRESETS });
+    b.set(doc(db2, 'teams', pid, 'members', uid2), { nick: nick0, role: 'admin', code: 'PERSONAL', joinedAt: serverTimestamp() });
+    b.set(doc(db2, 'users', uid2, 'teams', pid), { name: '個人の管理', personal: true, joinedAt: serverTimestamp() });
+    await b.commit();
+  }
+  for (const t of myTeams) {
+    if (t.personal) {
+      for (const c of ['bases', 'timers', 'gens', 'chars']) {
+        const have = new Set((await list(db2, 'teams', pid, c)).map(d => d.id));
+        const add = (await list(db, 'teams', t.id, c)).filter(d => !have.has(d.id));
+        for (let i = 0; i < add.length; i += 200) {
+          const b = writeBatch(db2);
+          for (const d of add.slice(i, i + 200)) {
+            const x = d.data();
+            if (c === 'bases') { x.createdBy = uid2; if ('petsByUid' in x) x.petsByUid = uid2; } else x.byUid = uid2;
+            if (c === 'timers' || c === 'gens') { x.rev = 0; x.last = null; }
+            b.set(doc(db2, 'teams', pid, c, d.id), x);
+          }
+          await b.commit();
+        }
+      }
+      continue;
+    }
+    let td, ms;
+    try { td = (await getDocFromServer(doc(db, 'teams', t.id))).data(); ms = await list(db, 'teams', t.id, 'members'); }
+    catch (e) { if (e?.code?.includes('permission')) continue; throw e; }   // もう抜けているチーム
+    const m1 = ms.find(m => m.id === uid)?.data(), m2 = ms.find(m => m.id === uid2)?.data(); if (!td || !m1) continue;
+    const b = writeBatch(db2), T = (...p) => doc(db, 'teams', t.id, ...p), L = td.leader || td.createdBy;
+    if (!m2) b.set(doc(db2, 'teams', t.id, 'members', uid2), { nick: m1.nick, role: 'member', code: td.code, joinedAt: serverTimestamp() });
+    b.set(doc(db2, 'users', uid2, 'teams', t.id), { name: td.name, joinedAt: serverTimestamp() });
+    await b.commit();
+    if (m1.role === 'admin' && m2?.role !== 'admin' && L !== uid2) await updateDoc(T('members', uid2), { role: 'admin' });
+    if (L === uid) await updateDoc(T(), { leader: uid2 });
+    left.push(t.id);
+  }
+  // 全部写せてから、前の自分をチームから外す（名前が2つ並ばないように）
+  for (const id of left) await deleteDoc(doc(db, 'teams', id, 'members', uid)).catch(() => {});
+}
+let accBusy = false;
+$('#gLogin').addEventListener('click', async () => {
+  if (accBusy) return; accBusy = true; $('#accErr').textContent = '';
+  const provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await linkWithPopup(auth.currentUser, provider);   // uid は変わらないので、データもそのまま
+    renderAccount(); info('ログインしました', 'ほかの端末でも、同じGoogleアカウントでログインしてください。');
+  } catch (e) {
+    const c = e?.code || '';
+    if (c === 'auth/credential-already-in-use') {
+      const cred = GoogleAuthProvider.credentialFromError(e);
+      askMerge(cred);
+    } else if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') { /* 自分で閉じた */ }
+    else $('#accErr').textContent = c === 'auth/popup-blocked' ? 'ログインの小窓がブラウザに止められました。ポップアップを許可して、もう一度押してください。' : `ログインできませんでした：${errText(e)}`;
+  } finally { accBusy = false; }
+});
+$('#gLogout').addEventListener('click', () => openModal('<h2>ログアウト</h2><p>この端末からログアウトします。データは消えません。もう一度同じGoogleアカウントでログインすると、また使えます。</p><div class="mbtn"><button data-close>やめる</button><button class="danger" id="go">ログアウト</button></div>',
+  box => box.querySelector('#go').addEventListener('click', () => switchAccount(() => signOut(auth)))));
+
 /* ---------- 設定 ---------- */
 function renderSettings() {
+  renderAccount();
   if (document.activeElement !== $('#nickIn')) $('#nickIn').value = me?.nick || '';
   if (!$('#fuelList').contains(document.activeElement)) renderFuels();
   $('#presetList').innerHTML = presets().map((p, i) => `<div class="trow"><span>${esc(p.label)}</span><label class="row">${isAdmin() ? `<input type="number" min="0.1" max="60" step="0.5" data-pi="${i}" value="${p.d}" class="w90">` : `<b class="num">${p.d}</b>`}日</label></div>`).join('');
