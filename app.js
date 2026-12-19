@@ -1,6 +1,6 @@
 // ARK Keeper 共有版（第2段階）
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-import { getAuth, signInAnonymously, onAuthStateChanged, initializeAuth, inMemoryPersistence, updateCurrentUser, GoogleAuthProvider, linkWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+import { signInAnonymously, onAuthStateChanged, initializeAuth, inMemoryPersistence, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, updateCurrentUser, GoogleAuthProvider, linkWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import {
   getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc as rawSet,
   writeBatch as rawBatch, runTransaction as rawTx, onSnapshot, query, orderBy, limit, serverTimestamp, increment
@@ -15,7 +15,14 @@ const CONFIG = {
   appId: "1:903040536540:web:53c663516da98332208919"
 };
 const app = initializeApp(CONFIG);
-const auth = getAuth(app);
+// iPhoneやスマホのブラウザでは、Firebaseが「ログインの小窓」の準備（外部の部品の読みこみ）を終えるまで起動が止まり、1分近く待つことがある。
+// 先に画面を出し、準備はあとで warmPopup がする。保存場所は getAuth と同じなので、今のログインはそのまま続く。（Firebaseの版を上げるときは、ここを確かめること）
+let popupBox = null;
+class LatePopup extends browserPopupRedirectResolver {
+  constructor() { super(); popupBox = this; }
+  get _shouldInitProactively() { return false; }
+}
+const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence], popupRedirectResolver: LatePopup });
 const db = getFirestore(app);
 
 /* ---------- 書きこみ（スマホアプリと同じ決まり） ---------- */
@@ -131,13 +138,15 @@ onAuthStateChanged(auth, async user => {
   if (switching) return;
   if (!user) { try { await signInAnonymously(auth); } catch (e) { showGate(`ログインできませんでした：${errText(e)}`); } return; }
   uid = user.uid;
-  await syncClock();
-  await loadMyTeams();
+  // 時計合わせとチームの読みこみは同時に。時計が遅いときは待たずに進み、届いたら合わせる
+  await Promise.all([Promise.race([syncClock(), wait(5000)]), loadMyTeams()]);
+  for (let i = 0; i < 2 && !teamsLoaded; i++) { $('#loading').textContent = '読み込み中…（通信に時間がかかっています）'; await loadMyTeams(); }
   if (teamsLoaded && !myTeams.some(t => t.personal)) await createPersonal();
   if (!teamsLoaded) { showGate('通信できませんでした。電波のよい所で開き直してください。'); return; }
   const saved = store.get('ak.team');
   const pick = myTeams.find(t => t.id === saved) || myTeams.find(t => t.personal) || myTeams[0];
   if (pick) { openTeam(pick.id); listenChars(); loadSpaces(); } else showGate();
+  if (!googleOf(user)) warmPopup();
 });
 
 // 自分だけが見られる「個人の管理」を作る（招待コードは発行しない）
@@ -164,9 +173,10 @@ async function syncClock() {
   } catch (e) { offset = 0; }
 }
 let teamsLoaded = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
 async function loadMyTeams() {
   try {
-    const s = await getDocs(collection(db, 'users', uid, 'teams'));
+    const s = await getDocsFromServer(collection(db, 'users', uid, 'teams'));   // 通信できないときに「チームなし」とまちがえないよう、必ずサーバーから
     myTeams = s.docs.map(d => ({ id: d.id, ...d.data() })); teamsLoaded = true;
   } catch (e) { myTeams = []; teamsLoaded = false; }
 }
@@ -933,6 +943,14 @@ function renderAccount() {
   $('#accText').textContent = g ? `${g.email || 'Googleアカウント'} とつながっています。ほかの端末でも同じGoogleアカウントでログインすると、同じデータが使えます。`
     : 'Googleでログインすると、PCとスマホで同じデータが使えます。今のデータはそのまま残ります。ログインしなくても、今までどおり使えます。';
   $('#gLogin').hidden = !!g; $('#gLogout').hidden = !g;
+  $('#gLogin').disabled = popupState === 'loading'; $('#gLogin').textContent = popupState === 'loading' ? 'ログインの準備中…' : 'Googleでログイン';
+}
+// ログインの小窓の準備。押してから準備すると、Safariが小窓を止めてしまうので、先にしておく
+let popupState = '';
+async function warmPopup() {
+  if (popupState) return; popupState = 'loading'; renderAccount();
+  try { await popupBox._initialize(auth); popupState = 'ready'; } catch (e) { popupState = ''; }   // 失敗しても、押したときにもう一度準備する
+  renderAccount();
 }
 async function switchAccount(fn) {
   switching = true; stopListening();
