@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ARK Keeper</title>
 <meta name="description" content="ARK: Survival Ascended の建築物・恐竜の消滅タイマーを、個人やトライブで共有して管理する非公式ツール">
 <meta name="theme-color" content="#0b111a">
@@ -47,14 +47,15 @@ body.personal #teamSel{background:#2a2414;border-color:#8a7232}
 .stat b{display:block;font-size:26px;line-height:1.1}
 .stat span{font-size:13px;color:var(--sub)}
 .notice{margin:10px 0 0;font-size:14px;color:#ffd9a0;background:#2a1f0e;border:1px solid #5a4219;border-radius:10px;padding:8px 12px}
-nav{display:flex;gap:6px;overflow-x:auto;margin-top:12px}
-nav button{flex:none;background:transparent}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:4px;justify-content:center;background:var(--panel);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1 1 0;max-width:180px;background:transparent;padding:0 2px;font-size:14px;white-space:nowrap}
+nav button:first-child{flex-grow:1.5}
 nav button[aria-current=true]{background:#14303a;border-color:var(--acc);color:var(--acc);font-weight:700}
 body.personal .teamonly{display:none!important}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}#teamSel{min-width:0;width:100%}}
 
 /* 本体 */
-main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
+main{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) calc(90px + env(safe-area-inset-bottom))}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}
 .bar select{width:auto;flex:1 1 160px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
@@ -75,8 +76,17 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
 .acts label{display:flex;align-items:center;gap:6px;font-size:14px;margin-right:auto;min-height:44px}
 .acts input[type=checkbox]{width:22px;height:22px;min-height:0}
 .empty{text-align:center;color:var(--sub);padding:40px 16px;border:1px dashed var(--line);border-radius:14px}
-.bulk{position:sticky;bottom:12px;margin-top:14px;display:none;gap:10px;align-items:center;justify-content:space-between;background:#14303a;border:1px solid var(--acc);border-radius:14px;padding:10px 14px;flex-wrap:wrap}
+.bulk{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));margin-top:14px;display:none;gap:10px;align-items:center;justify-content:space-between;background:#14303a;border:1px solid var(--acc);border-radius:14px;padding:10px 14px;flex-wrap:wrap}
 .bulk.on{display:flex}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.brow{background:#0e1621;border-radius:10px;padding:10px 12px;margin:8px 0;border-left:6px solid var(--c,var(--line))}
+.brow .t{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.brow .rem{font-size:22px;font-weight:700;color:var(--c)}
+.patrol{color:var(--ink);font-size:14px;margin-top:4px}
+.mat{background:#0e1621;border-radius:10px;padding:8px 12px;margin:6px 0}
+.mat .left{display:flex;gap:8px;align-items:center;font-weight:700}
+.mat .dur2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.sub2{font-size:17px;margin:16px 0 4px;color:var(--ink)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
 .panel h2{margin:0 0 4px;font-size:20px}
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;align-items:end}
@@ -91,7 +101,34 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
 .hrow{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:4px;font-size:14px}
 .hrow .k{font-weight:700}
 .kind{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);margin-right:6px}
+.pets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:#0e1621;border-radius:10px;padding:8px 12px;margin:6px 0}
+details.map{margin-bottom:14px}details.map>summary{cursor:pointer;font-size:20px;font-weight:700;padding:8px 0;list-style-position:inside}
+.done{opacity:.6}
 .codebox{font-size:34px;font-weight:700;letter-spacing:.12em;color:var(--acc)}
+
+[hidden]{display:none!important}
+body.personal .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+body.mypage .stats,body.mypage .notice{display:none}
+button.full{width:100%;margin:6px 0}
+button.grow{flex:1}
+.box:focus{outline:none}
+.acts.end{justify-content:flex-end;margin-top:6px}
+.brow.sel{background:#14303a}
+.pick{display:flex;gap:10px;align-items:center;min-height:44px;flex:1;cursor:pointer}
+.pick input,.chk.thin input{width:26px;height:26px;min-height:0;flex:none;margin:0}
+.chk.thin{align-items:center;background:#182433;margin:6px 0;padding:10px 12px;cursor:pointer}
+.chk.thin:has(input:checked){background:#14303a;color:var(--acc)}
+.mapcard{display:grid;gap:4px;width:100%;text-align:left;background:var(--panel);border-left:6px solid var(--c);border-radius:14px;padding:14px;margin-bottom:12px}
+.mapcard .mt{display:flex;gap:8px;align-items:center}.mapcard .mt>b{flex:1;font-size:20px;color:var(--acc)}
+.arrow{font-size:24px;line-height:1;color:var(--sub)}
+.cmark{flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--warn);color:#0b111a}
+.chere{color:var(--warn)}
+.mapname{font-size:20px;color:var(--acc);margin:0 0 8px}
+.line{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;background:#0e1621;margin:6px 0;padding:8px 12px}
+.step{display:flex;gap:8px;align-items:center;margin:4px 0 8px}.step>button{font-size:22px;width:56px;flex:none;padding:0}
+.step label{display:flex;gap:6px;align-items:center;flex:1}.step input{text-align:center}
+.boss{display:grid;gap:4px;align-items:center;margin-top:8px;font-size:14px}
+.tiers{display:flex;gap:4px}.tiers button{flex:1;padding:0 2px;font-size:13px}
 
 /* モーダル */
 .modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
@@ -147,42 +184,40 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
     <div class="stat teamonly"><b class="num" id="sMem">0</b><span>メンバー</span></div>
   </div>
   <p class="notice">⚠ アプリで更新を押しても、ARK本体のタイマーは更新されません。必ずゲーム内で更新してから記録してください。</p>
-  <nav>
-    <button data-v="timers" aria-current="true">タイマー</button>
-    <button data-v="bases">拠点</button>
-    <button data-v="history">更新履歴</button>
-    <button data-v="team" class="teamonly">チーム</button>
-    <button data-v="settings">設定</button>
-  </nav>
 </header>
 
+<nav aria-label="画面の切り替え">
+  <button data-v="home" aria-current="true">マイページ</button>
+  <button data-v="bases">拠点</button>
+  <button data-v="history">履歴</button>
+  <button data-v="team" class="teamonly">チーム</button>
+  <button data-v="settings">設定</button>
+</nav>
+
 <main>
-<section id="v-timers">
-  <div class="bar">
-    <select id="fMap" aria-label="マップで絞り込み"></select>
-    <select id="fSort" aria-label="並び替え"><option value="due">期限が近い順</option><option value="base">拠点順</option></select>
-  </div>
-  <div class="grid" id="list"></div>
-  <div class="bulk" id="bulk"><span id="bulkTxt"></span><span class="row"><button id="bulkClear">選択解除</button><button class="pri" id="bulkGo">まとめて更新</button></span></div>
+<section id="v-home">
+  <div class="panel" style="border-left:6px solid var(--acc)"><h2 style="color:var(--acc)">拠点管理</h2><div id="homeBases"></div><p class="small" style="margin:8px 0 0">押すと、その拠点の一覧が開きます。</p></div>
+  <div class="panel" style="border-left:6px solid var(--warn)"><h2 style="color:var(--warn)">キャラクター管理</h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ管理を開く ›</button></div>
 </section>
 
+<section id="v-chars" hidden><div id="charView"></div></section>
+
 <section id="v-bases" hidden>
-  <div class="panel">
-    <h2 id="baseFormTitle">拠点を追加</h2>
-    <form class="form" id="baseForm">
-      <label>マップ<select id="bMap" required></select></label>
-      <label>公式サーバー番号<input id="bServer" inputmode="numeric" maxlength="10" required placeholder="例：2154"></label>
-      <label>拠点名<input id="bName" maxlength="40" required placeholder="例：本拠地"></label>
-      <label class="wide">メモ<input id="bMemo" maxlength="100" placeholder="例：入口は北側"></label>
-      <div class="wide row"><button class="pri" type="submit">保存</button><button type="button" id="baseCancel" hidden>キャンセル</button></div>
-    </form>
-    <p class="small" id="baseNote"></p>
+  <div class="seg" role="group" aria-label="表示のしかた"><button id="mBase" class="pri">拠点ごと</button><button id="mDue">期限が近い順</button></div>
+  <p class="small" id="permNote" style="margin:0 0 8px"></p>
+  <div class="bar">
+    <button id="mapBack" hidden>‹ マップ一覧</button>
+    <select id="fMap" aria-label="マップで絞り込み"></select>
+    <button class="pri" id="regBtn">＋ 拠点を登録</button>
   </div>
   <div id="baseList"></div>
+  <div class="grid" id="list" hidden></div>
+  <div class="bulk" id="bulk"><span id="bulkTxt"></span><span class="row"><button id="bulkClear">選択解除</button><button class="pri" id="bulkGo">まとめて更新</button></span></div>
 </section>
 
 <section id="v-history" hidden>
   <p class="small" style="margin-top:0">更新履歴は誰にも消せません。取り消しも新しい記録として残ります。</p>
+  <button id="showDel" hidden style="margin-bottom:10px"></button>
   <div class="hist" id="histList"></div>
 </section>
 
@@ -192,6 +227,26 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
     <div class="codebox num" id="code"></div>
     <p class="small">このコードを知っている人だけがチームに参加できます。</p>
     <div class="row"><button class="pri" id="copyCode">招待文をコピー</button><button class="danger" id="regen">コードを作り直す</button></div>
+  </div>
+  <div class="panel" id="leaderPanel" hidden>
+    <h2>権限の設定（リーダーだけ）</h2>
+    <p class="small" style="margin:0 0 8px">チームの使い方に合わせて決められます。</p>
+    <div class="form">
+      <label>拠点・タイマーの追加と編集<select id="permAdd"><option value="all">全員</option><option value="admin">管理者とリーダー</option><option value="leader">リーダーだけ</option></select></label>
+      <label>拠点・タイマーの削除<select id="permDel"><option value="all">全員</option><option value="admin">管理者とリーダー</option><option value="leader">リーダーだけ</option></select></label>
+      <label>リーダーをゆずる<select id="giveTo"></select></label>
+      <button id="giveBtn">ゆずる</button>
+    </div>
+  </div>
+  <div class="panel" id="awayPanel" hidden>
+    <h2>リーダーが30日以上来ていません</h2>
+    <p class="small" id="awayText" style="margin:0 0 8px"></p>
+    <button class="pri" id="takeBtn">リーダーを引き継ぐ</button>
+  </div>
+  <div class="panel" id="noLeaderPanel" hidden>
+    <h2>リーダーがいません</h2>
+    <p class="small" style="margin:0 0 8px">リーダーがチームから抜けました。管理者のあなたが、新しいリーダーを決めてください。</p>
+    <div class="form"><label>新しいリーダー<select id="newLeader"></select></label><button class="pri" id="newLeaderBtn">決める</button></div>
   </div>
   <div class="panel"><h2>メンバー</h2><div id="memList"></div></div>
   <button class="danger" id="leave">このチームから脱退</button>
@@ -209,6 +264,11 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
     <div id="presetList"></div>
   </div>
   <div class="panel">
+    <h2>燃料の時間（1個あたり）</h2>
+    <p class="small" style="margin:0 0 8px">ゲームのアップデートで燃え方が変わったら直してください。<span id="fuelNote"></span></p>
+    <div id="fuelList"></div>
+  </div>
+  <div class="panel">
     <h2>バックアップ</h2>
     <p class="small" style="margin:0 0 8px">今のデータを文字にしてコピーできます。メモ帳などに貼って保存してください。</p>
     <textarea id="bk" rows="4" aria-label="バックアップ"></textarea>
@@ -219,8 +279,8 @@ main{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 48px}
 </main>
 </div>
 
-<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box"></div></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box" tabindex="-1"></div></div>
 <noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=20261219"></script>
 </body>
 </html>
