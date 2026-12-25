@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebas
 import { signInAnonymously, onAuthStateChanged, initializeAuth, inMemoryPersistence, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, updateCurrentUser, GoogleAuthProvider, linkWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import {
   getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc as rawSet,
-  writeBatch as rawBatch, runTransaction as rawTx, onSnapshot, query, orderBy, limit, serverTimestamp, increment
+  writeBatch as rawBatch, runTransaction as rawTx, onSnapshot, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 
 const CONFIG = {
@@ -61,14 +61,15 @@ const MIN = 60000, H = 60 * MIN, D = 24 * H;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
-const fmtDate = t => { if (t == null) return '—'; const d = new Date(t); return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtDate = t => { if (t == null) return '—'; const d = new Date(t); return `${t - Date.now() > 300 * D ? d.getFullYear() + '/' : ''}${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const parts = ms => { ms = Math.max(0, ms); return {d:Math.floor(ms/D), h:Math.floor(ms%D/H), m:Math.floor(ms%H/MIN)}; };
 const remTxt = ms => { if (ms <= 0) return '期限切れ'; const p = parts(ms); return `${p.d}日 ${p.h}時間 ${p.m}分`; };
 // 大小をつけて出す。いちばん大きい単位が特大。0日・0時間は出さない
 const remHTML = (ms, over = '期限切れ') => {
   if (ms <= 0) return `<span class="over">${over}</span>`;
   const p = parts(ms), u = [[p.d, '日'], [p.h, '時間'], [p.m, '分']], from = p.d > 0 ? 0 : p.h > 0 ? 1 : 2;
-  return u.slice(from).map(([n, t], i) => `<b${i ? '' : ' class="top"'}>${n}</b><small>${t}</small>`).join('');
+  const [top, ...rest] = u.slice(from).map(([n, t], i) => `<span class="u"><b${i ? '' : ' class="top"'}>${n}</b><small>${t}</small></span>`);
+  return top + (rest.length ? `<span class="hm">${rest.join('')}</span>` : '');   // 幅が足りないときは「時間・分」がまとめて次の行へ下がる
 };
 const level = ms => ms <= 0 ? {c:'var(--dead)',t:'✕ 期限切れ'} : ms < 6*H ? {c:'var(--crit)',t:'‼ 緊急',crit:1}
   : ms < 24*H ? {c:'var(--bad)',t:'! 危険'} : ms < 48*H ? {c:'var(--warn)',t:'△ 注意'} : {c:'var(--ok)',t:'✓ 安全'};
@@ -97,7 +98,6 @@ const face = (m, gen) => { const [c, s] = FACE[m], ck = m === 'dead' ? '' : '<g 
 const ring = (p, ms, gen, label = gen ? '燃料の残り' : '残り時間の割合') => { const C = 2 * Math.PI * 43, on = p > 0 ? Math.max(p, .02) * C : 0;
   return `<svg class="ring" viewBox="0 0 100 100" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100"><circle class="tr" cx="50" cy="50" r="43"/>${on ? `<circle class="ar" cx="50" cy="50" r="43" stroke-dasharray="${on.toFixed(1)} ${(C + 1).toFixed(1)}" transform="rotate(-90 50 50)"/>` : ''}<svg x="17.500" y="15" width="65" height="65" viewBox="0 0 64 64">${face(moodOf(ms, gen), gen)}</svg></svg>`; };
 const TYPE = {build:'建築物', dino:'恐竜・ペット', other:'その他'};
-const KIND = {update:'更新', manual:'手動修正', undo:'取り消し', fuel:'燃料'};
 // 燃料：1個あたりの秒数（ガソリンは ARK Wiki、エレメント系はユーザーが確かめた値）
 const DEF_FUELS = [{k:'gas',label:'ガソリン',sec:3600},{k:'element',label:'エレメント',sec:18*3600},{k:'shard',label:'エレメントシャード',sec:648},{k:'red',label:'レッドエレメント',sec:22*3600},{k:'custom',label:'カスタム',sec:3600}];
 const secText = s => s >= 3600 && s % 3600 === 0 ? `${s / 3600}時間` : s >= 60 ? `${Math.floor(s / 60)}分${s % 60 ? (s % 60) + '秒' : ''}` : `${s}秒`;
@@ -110,8 +110,8 @@ const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return
 
 /* ---------- 状態 ---------- */
 let uid = null, myTeams = [], tid = null, team = null, me = null;
-let members = [], bases = [], timers = [], history = [], gens = [];
-let offset = 0, lastSync = null, unsubs = [], histUnsub = null, view = 'home';
+let members = [], bases = [], timers = [], gens = [];
+let offset = 0, lastSync = null, unsubs = [], view = 'home';
 const sel = new Set();
 const now = () => Date.now() + offset;          // サーバー時刻に合わせた「今」
 const baseOf = id => bases.find(b => b.id === id);
@@ -120,39 +120,59 @@ const genOf = id => gens.find(g => g.id === id);
 const fuels = () => team?.fuels?.length ? team.fuels : DEF_FUELS;
 const fuelOf = k => fuels().find(f => f.k === k) || DEF_FUELS.find(f => f.k === k) || DEF_FUELS[0];
 const fuelSec = counts => Object.entries(counts || {}).reduce((s, [k, n]) => s + n * fuelOf(k).sec, 0);
-const targetOf = h => (h.tcoll === 'gens' ? genOf : timerOf)(h.timerId);
 const where = b => b ? `${b.map}・サーバー${b.server}${b.name ? '・' + b.name : ''}` : '（拠点なし）';
 const presets = () => team?.presets?.length ? team.presets : DEF_PRESETS;
 const isAdmin = () => me?.role === 'admin';
-// リーダーと権限の設定（リーダーが決める）：all＝全員、admin＝管理者とリーダー、leader＝リーダーだけ
+// 追加・削除ができるか（個人の管理では、いつもできる。Firestoreのルールと同じ決まり）
 const leaderId = () => team ? (team.leader || team.createdBy) : null;
 const isLeader = () => !!me && leaderId() === uid;
 const permAdd = () => team?.perms?.add || 'all', permDel = () => team?.perms?.del || 'admin';
 const allowed = lv => !!me && (lv === 'all' || (lv === 'admin' && (isAdmin() || isLeader())) || (lv === 'leader' && isLeader()));
 const canAdd = () => allowed(permAdd()), canDel = () => allowed(permDel());
-const canManage = () => isAdmin() || isLeader();
-// 除名・役割の変更：リーダーはリーダー以外の全員、管理者は一般メンバーだけ
-const canKick = m => m.id !== uid && m.id !== leaderId() && (isLeader() || (isAdmin() && m.role !== 'admin'));
-const seenOf = m => (m.seen?.toMillis?.() ?? m.joinedAt?.toMillis?.() ?? 0);
-const AWAY_DAYS = 30;
-const PERM = { all: '全員', admin: '管理者とリーダー', leader: 'リーダーだけ' };
-let showDeleted = false;
+
+/* ---------- 画面の行き来（どの画面・入力欄からも、左上の「戻る」とブラウザの戻る操作で1つ前にもどれる） ---------- */
+// ブラウザの履歴に「今の画面」を1つずつ積む。端からのスワイプでも、アプリを抜けずに前の画面へもどる
+const nav = window.history; nav.scrollRestoration = 'manual';
+const place = () => ({ view, listMode, openMap: view === 'bases' ? openMap : null, openBase: view === 'bases' ? openBase : null, openChar: view === 'chars' ? openChar : null });
+const samePlace = (a, b) => ['view', 'listMode', 'openMap', 'openBase', 'openChar'].every(k => (a[k] ?? null) === (b[k] ?? null));
+const depth = () => nav.state?.d || 0;
+function setPlace(p) { view = $('#v-' + p.view) ? p.view : 'home'; listMode = p.listMode || 'base'; openMap = p.openMap ?? null; openBase = p.openBase ?? null; openChar = p.openChar ?? null; }
+function showPlace(y = 0) { showView(); render(); scrollTo(0, y); }
+function goTo(p) {
+  if (modalClosing) { setTimeout(() => goTo(p), 60); return; }
+  p = { listMode, openMap: null, openBase: null, openChar: null, ...p }; if (samePlace(p, place())) { scrollTo(0, 0); return; }
+  nav.replaceState({ ...nav.state, ...place(), y: scrollY }, '');
+  setPlace(p); nav.pushState({ ...place(), d: depth() + 1 }, ''); showPlace();
+}
+function goBack() { if (modalClosing) return; if (depth() > 0) nav.back(); else { setPlace({ view: 'home' }); nav.replaceState({ ...place(), d: 0 }, ''); showPlace(); } }
+let modalOn = false, modalClosing = false;
+addEventListener('popstate', e => {
+  const st = e.state || {};
+  if (modalClosing) { modalClosing = false; if (modalOn) nav.pushState({ ...place(), d: depth() + 1, modal: 1 }, ''); return; }   // 閉じてすぐ次の入力欄を開いたとき
+  if (modalOn) { hideModal(); render(); return; }
+  if (st.modal) { nav.back(); return; }   // 閉じた入力欄の分はとばす
+  const was = place(); setPlace(st); showPlace(st.y || 0);
+  if (samePlace(was, place()) && depth() > 0) nav.back();   // 消した拠点・キャラの画面だったところはとばす
+});
+$('#back').addEventListener('click', goBack);
 
 /* ---------- モーダル ---------- */
 function openModal(html, onMount) {
-  $('#box').innerHTML = html; $('#box').querySelectorAll('form').forEach(f => f.addEventListener('submit', e => e.preventDefault())); $('#modal').classList.add('on');
+  $('#box').innerHTML = `<div class="mtop"><button type="button" data-close>‹ 戻る</button></div>${html}`; $('#box').querySelectorAll('form').forEach(f => f.addEventListener('submit', e => e.preventDefault())); $('#modal').classList.add('on');
+  if (!modalOn) { modalOn = true; if (!modalClosing) nav.pushState({ ...place(), d: depth() + 1, modal: 1 }, ''); }
   $('#box').querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
   onMount && onMount($('#box'));
   $('#box').scrollTop = 0; $('#box').focus();
 }
-function closeModal() { $('#modal').classList.remove('on'); }
+function hideModal() { modalOn = false; $('#modal').classList.remove('on'); }
+function closeModal() { if (!modalOn) return; hideModal(); if (!modalClosing) { modalClosing = true; nav.back(); } }
 function info(title, msg) { openModal(`<h2>${esc(title)}</h2><p>${esc(msg)}</p><div class="mbtn"><span></span><button data-close>閉じる</button></div>`); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 const errText = e => {
   const c = e?.code || '';
-  if (c.includes('permission')) return '権限がありません（メンバーから外れたか、他の人が先に変更した可能性があります）。';
+  if (c.includes('permission')) return '保存できませんでした（別の端末で先に変更した可能性があります）。画面を確認してもう一度試してください。';
   if (c.includes('unavailable') || !online()) return '通信できませんでした。電波のよい所でもう一度試してください。';
-  if (c.includes('aborted') || c.includes('failed-precondition')) return '他のメンバーと同時に操作したため止めました。画面を確認してもう一度試してください。';
+  if (c.includes('aborted') || c.includes('failed-precondition')) return '別の端末と同時に操作したため止めました。画面を確認してもう一度試してください。';
   return e?.message || '不明なエラーです。';
 };
 
@@ -167,9 +187,9 @@ onAuthStateChanged(auth, async user => {
   for (let i = 0; i < 2 && !teamsLoaded; i++) { $('#loading').textContent = '読み込み中…（通信に時間がかかっています）'; await loadMyTeams(); }
   if (teamsLoaded && !myTeams.some(t => t.personal)) await createPersonal();
   if (!teamsLoaded) { showGate('通信できませんでした。電波のよい所で開き直してください。'); return; }
-  const saved = store.get('ak.team');
-  const pick = myTeams.find(t => t.id === saved) || myTeams.find(t => t.personal) || myTeams[0];
-  if (pick) { openTeam(pick.id); listenChars(); loadSpaces(); } else showGate();
+  const mine = myTeams.find(t => t.personal);   // 使うのは「個人の管理」だけ
+  if (nav.state?.view) setPlace(nav.state); else nav.replaceState({ ...place(), d: 0 }, '');   // 読みこみ直しても、見ていた画面のまま
+  if (mine) { openTeam(mine.id); listenChars(); } else showGate('あなたのページを作れませんでした。電波のよい所で開き直してください。');
   if (!googleOf(user)) warmPopup();
 });
 
@@ -182,16 +202,15 @@ async function createPersonal() {
     b.set(doc(db, 'users', uid, 'teams', teamId), { name: '個人の管理', personal: true, joinedAt: serverTimestamp() });
     await b.commit();
     await loadMyTeams();
-  } catch (e) { /* 失敗してもチーム利用はできる */ }
+  } catch (e) { /* 起動のところで案内を出す */ }
 }
-const sortedTeams = () => myTeams.slice().sort((a, b) => (b.personal ? 1 : 0) - (a.personal ? 1 : 0));
-const teamLabel = t => t.personal ? '👤 個人の管理' : '👥 ' + t.name;
 
 async function syncClock() {
   try {
     const t0 = Date.now();
     await rawSet(doc(db, 'users', uid), { seen: serverTimestamp() }, { merge: true });
     const s = await getDocFromServer(doc(db, 'users', uid));
+    loadOrders(s.data().order);
     const server = s.data().seen.toMillis();
     offset = server - Math.round((t0 + Date.now()) / 2);
   } catch (e) { offset = 0; }
@@ -205,114 +224,39 @@ async function loadMyTeams() {
   } catch (e) { myTeams = []; teamsLoaded = false; }
 }
 
-/* ---------- 参加・作成画面 ---------- */
+/* ---------- 開けなかったときの画面 ---------- */
 function showGate(msg) {
   stopListening(); tid = null; team = null; me = null;
   $('#loading').hidden = true; $('#gate').hidden = false; $('#appView').hidden = true;
-  $('#gNick').value = store.get('ak.nick') || '';
   $('#gErr').textContent = msg || '';
-  $('#gBack').hidden = !myTeams.length;
 }
-$('#gBack').addEventListener('click', () => { const t = myTeams.find(x => x.personal) || myTeams[0]; t && openTeam(t.id); });
-const gateNick = () => {
-  const n = $('#gNick').value.trim();
-  if (!n) { $('#gErr').textContent = 'ニックネームを入れてください。'; $('#gNick').focus(); return null; }
-  store.set('ak.nick', n); return n.slice(0, 20);
-};
-let gateBusy = false;
-$('#joinForm').addEventListener('submit', async e => {
-  e.preventDefault(); if (gateBusy) return;
-  const nick = gateNick(); if (!nick) return;
-  const code = $('#gCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 8) { $('#gErr').textContent = '招待コードは8文字です。'; return; }
-  if (!online()) { $('#gErr').textContent = 'オフラインのため参加できません。'; return; }
-  gateBusy = true; $('#gErr').textContent = '確認しています…';
-  try {
-    const c = await getDoc(doc(db, 'codes', code));
-    if (!c.exists()) throw { code: 'not-found' };
-    const teamId = c.data().teamId;
-    await setDoc(doc(db, 'teams', teamId, 'members', uid), { nick, role: 'member', code, joinedAt: serverTimestamp() });
-    const t = await getDoc(doc(db, 'teams', teamId));
-    await setDoc(doc(db, 'users', uid, 'teams', teamId), { name: t.data().name, joinedAt: serverTimestamp() });
-    await loadMyTeams(); openTeam(teamId); setView('bases');
-  } catch (err) {
-    $('#gErr').textContent = err.code === 'not-found' || err.code?.includes('permission')
-      ? 'その招待コードは見つかりません。管理者に最新のコードを聞いてください。' : errText(err);
-  } finally { gateBusy = false; }
-});
-$('#createForm').addEventListener('submit', async e => {
-  e.preventDefault(); if (gateBusy) return;
-  const nick = gateNick(); if (!nick) return;
-  const name = $('#gTeam').value.trim().slice(0, 30);
-  if (!name) { $('#gErr').textContent = 'チーム名を入れてください。'; return; }
-  if (!online()) { $('#gErr').textContent = 'オフラインのため作成できません。'; return; }
-  gateBusy = true; $('#gErr').textContent = '作成しています…';
-  try {
-    const teamId = newId(), code = newCode(), b = writeBatch(db);
-    b.set(doc(db, 'teams', teamId), { name, code, createdBy: uid, createdAt: serverTimestamp(), presets: DEF_PRESETS });
-    b.set(doc(db, 'teams', teamId, 'members', uid), { nick, role: 'admin', code, joinedAt: serverTimestamp() });
-    b.set(doc(db, 'codes', code), { teamId });
-    b.set(doc(db, 'users', uid, 'teams', teamId), { name, joinedAt: serverTimestamp() });
-    await b.commit();
-    await loadMyTeams(); openTeam(teamId); setView('bases');
-  } catch (err) { $('#gErr').textContent = errText(err); } finally { gateBusy = false; }
-});
+$('#gReload').addEventListener('click', () => location.reload());
 
-/* ---------- チームを開く（リアルタイム購読） ---------- */
-function stopListening() { unsubs.forEach(u => u()); unsubs = []; histUnsub?.(); histUnsub = null; }
-// 最後にアプリを使った日を記録（チームごと、6時間に1回まで）
-// 書くとチームの「版」も進み、その通知でまたここに来る。書き終わる前・失敗したあとに何度も送らないよう、10分に1回までにする
-const touchTried = {};
-async function touch(teamId) {
-  const k = 'ak.seen.' + teamId, last = +(store.get(k) || 0);
-  if (Date.now() - last < 6 * H || Date.now() - (touchTried[teamId] || 0) < 10 * MIN) return;
-  touchTried[teamId] = Date.now();
-  try { await updateDoc(doc(db, 'teams', teamId, 'members', uid), { seen: serverTimestamp() }); store.set(k, String(Date.now())); } catch (e) {}
-}
+/* ---------- 記録を開く（リアルタイム購読） ---------- */
+function stopListening() { unsubs.forEach(u => u()); unsubs = []; }
 function openTeam(teamId) {
-  stopListening(); sel.clear(); editing.clear(); openMap = null;
-  tid = teamId; store.set('ak.team', teamId);
-  team = null; me = null; members = []; bases = []; timers = []; history = []; gens = [];
+  stopListening(); sel.clear(); editing.clear(); basesReady = false;
+  tid = teamId;
+  team = null; me = null; members = []; bases = []; timers = []; gens = [];
   $('#loading').hidden = true; $('#gate').hidden = true; $('#appView').hidden = false;
   const synced = s => { if (!s.metadata.fromCache) { lastSync = Date.now(); renderSync(); } };
   const fail = err => {
-    if (err.code?.includes('permission')) {   // 除名された・脱退した
-      deleteDoc(doc(db, 'users', uid, 'teams', teamId)).catch(()=>{});
-      myTeams = myTeams.filter(t => t.id !== teamId);
-      showGate('このチームのメンバーではなくなりました。');
-    }
+    if (err.code?.includes('permission')) showGate('データを読みこめませんでした。開き直してもだめなときは、設定のGoogleアカウントを確かめてください。');
   };
   const T = (...p) => doc(db, 'teams', teamId, ...p), C = (...p) => collection(db, 'teams', teamId, ...p);
-  unsubs.push(onSnapshot(T(), { includeMetadataChanges: true }, s => { team = s.data(); synced(s); render(); if (team && !team.personal) touch(teamId); }, fail));
+  unsubs.push(onSnapshot(T(), { includeMetadataChanges: true }, s => { team = s.data(); synced(s); render(); }, fail));
   unsubs.push(onSnapshot(C('members'), s => { members = s.docs.map(d => ({ id: d.id, ...d.data() })); me = members.find(m => m.id === uid) || null; render(); }, fail));
-  unsubs.push(onSnapshot(C('bases'), s => { bases = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, fail));
+  unsubs.push(onSnapshot(C('bases'), s => { bases = s.docs.map(d => ({ id: d.id, ...d.data() })); basesReady = true; render(); }, fail));
   unsubs.push(onSnapshot(C('timers'), { includeMetadataChanges: true }, s => { timers = s.docs.map(d => ({ id: d.id, ...d.data() })); synced(s); render(); }, fail));
   unsubs.push(onSnapshot(C('gens'), s => { gens = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, fail));
-  if (view === 'team' && myTeams.find(t => t.id === teamId)?.personal) view = 'bases';
-  if (view === 'history') listenHistory();
   showView(); render();
 }
-// 更新履歴は「履歴」タブを開いたときだけ読む（新しい順に100件）
-function listenHistory() {
-  if (histUnsub || !tid) return;
-  histUnsub = onSnapshot(query(collection(db, 'teams', tid, 'history'), orderBy('at', 'desc'), limit(100)), s => {
-    history = s.docs.map(d => { const x = d.data(); return { id: d.id, ...x, at: x.at?.toMillis?.() ?? now() }; }); render();
-  }, () => { histUnsub = null; });
-}
-
 /* ---------- 画面切り替え ---------- */
 function showView() {
-  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-current', x.dataset.v === view || (x.dataset.v === 'home' && view === 'chars')));
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-current', x.dataset.v === view));
   document.querySelectorAll('#appView main > section').forEach(s => s.hidden = s.id !== 'v-' + view);
 }
-function setView(v) {
-  view = v; showView(); render(); scrollTo(0, 0);
-  if (v === 'history') listenHistory();
-  if (v === 'home') loadSpaces();
-}
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
-$('#teamSel').addEventListener('change', e => { const v = e.target.value; if (v === '__new') { showGate(); return; } if (v === '__home') return;
-  openTeam(v); if (view === 'home' || view === 'chars') setView('bases'); });
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => goTo({ view: b.dataset.v, listMode: 'base' })));
 
 /* ---------- タイマー一覧 ---------- */
 function renderTimers() {
@@ -327,7 +271,7 @@ function renderTimers() {
     return `<article class="card${sel.has(t.id) ? ' sel' : ''}" style="--c:${L.c}">
       <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge">${L.t}</span></div>
       <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="remain num">${remHTML(ms)}</div>
-      <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>最終更新 ${esc(t.by)}（記録 ${fmtDate(t.appAt)}）</span></div></div></div>
+      <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>記録 ${fmtDate(t.appAt)}</span></div></div></div>
       <div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}>選ぶ</label><button data-man="${esc(t.id)}">残り時間を入力</button><button class="pri" data-up="${esc(t.id)}">更新</button></div>
     </article>`;
   }).join('') : `<div class="empty">タイマーがありません。「拠点ごと」の表示から拠点を登録してください。</div>`;
@@ -343,10 +287,12 @@ function genCard(g, t0, showWhere) {
   return `<article class="card" style="--c:${hasFuel(g) ? L.c : 'var(--dead)'}">
     <div class="chead">${ICON.power}<div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge">${L.t}</span>` : ''}</div>
     ${hasFuel(g) ? `<div class="rbox">${ring(pctOf(ms, fuelSec(g.counts) * 1000), ms, true)}<div><div class="remain num">${remHTML(ms, '燃料切れ')}</div>
-    <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・最終記録 ${esc(g.by)}（${fmtDate(g.appAt)}）</span></div></div></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
+    <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・記録 ${fmtDate(g.appAt)}</span></div></div></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
     <div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div>
   </article>`;
 }
+// TEKジェネレーターは100枠。レッドエレメント（22時間）を100個ずつ満タンで約9167日なので、9999日で止める（Firestoreのルールは10000日）
+const MAX_FUEL_DAYS = 9999;
 function recordFuel(id) {
   const g = genOf(id); if (!g) return; const seenRev = g.rev, main = g.fuel || 'gas';
   const tek = genKind(g) === 'tek';   // 発電機はガソリン、TEKはエレメント系
@@ -364,7 +310,7 @@ function recordFuel(id) {
     ok.addEventListener('change', () => go.disabled = !ok.checked || !online());
     go.addEventListener('click', async () => {
       const c = counts(); if (fuelSec(c) <= 0) { er.textContent = '燃料の数を入れてください。'; return; }
-      if (fuelSec(c) >= 999 * 86400) { er.textContent = '燃料が多すぎます（合計で999日分まで）。数がまちがっていないか確かめてください。'; return; }
+      if (fuelSec(c) >= MAX_FUEL_DAYS * 86400) { er.textContent = '燃料が多すぎます（合計で9999日分まで）。数がまちがっていないか確かめてください。'; return; }
       if (!online()) { er.textContent = 'オフラインのため記録できません。'; return; }
       if (go.dataset.busy) return; go.dataset.busy = 1; go.disabled = true; go.textContent = '送信中…';
       try {
@@ -379,7 +325,7 @@ function recordFuel(id) {
         });
         closeModal(); render();
       } catch (err) {
-        er.textContent = (err.code === 'aborted' ? '他のメンバーが先に記録しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（記録はされていません）';
+        er.textContent = (err.code === 'aborted' ? '別の端末で先に記録しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（記録はされていません）';
         go.textContent = '記録する'; delete go.dataset.busy; go.disabled = !ok.checked;
       }
     });
@@ -429,7 +375,7 @@ function confirmUpdate(ids, manual) {
         });
         ids.forEach(i => sel.delete(i)); closeModal(); render();
       } catch (err) {
-        er.textContent = (err.code === 'aborted' ? '他のメンバーが先に更新しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（更新はされていません）';
+        er.textContent = (err.code === 'aborted' ? '別の端末で先に更新しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（更新はされていません）';
         go.textContent = '更新を確定'; delete go.dataset.busy; go.disabled = !ok.checked;
       }
     });
@@ -448,61 +394,74 @@ function manualInput(id) {
   }));
 }
 
-/* ---------- 履歴・取り消し ---------- */
-function renderHistory() {
-  const undone = new Map(history.filter(h => h.kind === 'undo').map(h => [h.undoOf, h]));
-  const hiddenN = history.filter(h => !targetOf(h)).length;
-  $('#showDel').hidden = !(hiddenN > 0 || showDeleted);
-  $('#showDel').textContent = showDeleted ? '消したタイマーの履歴をかくす' : `消したタイマーの履歴も表示（${hiddenN}件）`;
-  const list = history.filter(h => showDeleted || targetOf(h));
-  $('#histList').innerHTML = list.length ? list.map(h => {
-    const t = targetOf(h), u = undone.get(h.id);
-    const latest = h.kind !== 'undo' && t && t.last === h.id && !u;
-    const mayUndo = latest && (h.byUid === uid || isAdmin() || isLeader());
-    return `<div class="hrow"><div><span class="kind">${KIND[h.kind] || esc(h.kind)}</span><span class="k">${esc(h.label)}</span>　<span class="small">${esc(h.base)}${t ? '' : h.tcoll === 'gens' ? '（この発電機は削除ずみ）' : '（このタイマーは削除ずみ）'}</span></div>
-      <div>${esc(h.by)}・<span class="num">${fmtDate(h.at)}</span></div>
-      <div>${h.tcoll === 'gens' ? '燃料切れの予定' : '消滅予定'} <span class="num">${fmtDate(h.before)}</span> → <span class="num">${fmtDate(h.after)}</span></div>
-      ${h.reason ? `<div>理由：${esc(h.reason)}</div>` : ''}
-      ${u ? `<div style="color:var(--warn)">${esc(u.by)} が ${fmtDate(u.at)} に取り消し済み</div>` : ''}
-      ${mayUndo ? `<div><button class="danger" data-undo="${esc(h.id)}">この更新を取り消す</button></div>`
-        : latest ? '<div class="small">取り消せるのは更新した本人か管理者・リーダーです</div>'
-        : (h.kind !== 'undo' && !u && t) ? '<div class="small">この後に新しい更新があるため取り消せません</div>' : ''}</div>`;
-  }).join('') : '<div class="empty">まだ更新履歴はありません。</div>';
+/* ---------- 並び替え（自分だけの設定。端末と users/自分 の両方に残すので、別の端末でも同じ順になる） ---------- */
+// orders[どの一覧か] = { m: 並べ方, ids: 自分で決めた順, at: 変えた時刻 }
+let orders = {}; try { orders = JSON.parse(store.get('ak.order') || '{}') || {}; } catch (e) {}
+function loadOrders(o) {
+  for (const k in o || {}) if (!orders[k] || (o[k].at || 0) > (orders[k].at || 0)) orders[k] = o[k];
+  store.set('ak.order', JSON.stringify(orders)); render();
 }
-$('#showDel').addEventListener('click', () => { showDeleted = !showDeleted; renderHistory(); });
-$('#histList').addEventListener('click', e => {
-  const id = e.target.dataset.undo; if (!id) return;
-  const h = history.find(x => x.id === id), t = h && targetOf(h); if (!t) return; const coll = h.tcoll === 'gens' ? 'gens' : 'timers';
-  openModal(`<h2>更新を取り消す</h2><dl class="kv"><dt>対象</dt><dd>${esc(h.label)}</dd><dt>拠点</dt><dd>${esc(h.base)}</dd><dt>今の予定</dt><dd class="num">${fmtDate(t.expiresAt)}</dd><dt>戻した後</dt><dd class="num" style="color:var(--warn)">${fmtDate(h.before)}（残り ${remTxt(h.before - now())}）</dd></dl>
-    <label class="field">取り消す理由（必須）<input id="rs" maxlength="80" placeholder="例：押し間違えた"></label>
-    <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="danger" id="go">取り消しを確定</button></div>`,
+function saveOrder(key, m, ids) {
+  orders[key] = { m, ids, at: now() }; store.set('ak.order', JSON.stringify(orders));
+  rawSet(doc(db, 'users', uid), { order: { [key]: orders[key] } }, { merge: true }).catch(() => {});   // 送れなくても、この端末には残る
+}
+const byName = (a, b) => String(a).localeCompare(String(b), 'ja', { numeric: true });
+// 一覧ごとの並べ方。はじめのものが、何も選んでいないときの順
+const SORTS = {
+  maps: { t: 'マップ', id: m => m, name: m => m, by: { std: ['マップの順', (a, b) => mapOrder(a) - mapOrder(b)], due: ['期限が近い順', (a, b) => worstOfMap(a) - worstOfMap(b)] } },
+  bases: { t: '拠点', id: b => b.id, name: b => `サーバー ${b.server}${b.name ? '・' + b.name : b.memo ? '・' + b.memo : ''}`, by: { due: ['期限が近い順', (a, b) => worstOf(a.id) - worstOf(b.id)], srv: ['サーバー番号の順', (a, b) => byName(a.server, b.server)] } },
+  chars: { t: 'キャラ', id: c => c.id, name: c => c.name, by: { std: ['名前の順', (a, b) => byName(a.name, b.name)], cap: ['レベル上限が高い順', (a, b) => levelCap(b.bosses) - levelCap(a.bosses)] } }
+};
+const worstOfMap = m => Math.min(...bases.filter(b => b.map === m).map(b => worstOf(b.id)), Infinity);
+const cmpInf = (a, b, f) => { const d = f(a, b); return Number.isNaN(d) ? 0 : d; };   // 期限なしどうしは Infinity−Infinity になる
+function sorted(kind, key, list, o = orders[key]) {
+  const S = SORTS[kind], first = Object.keys(S.by)[0], out = list.slice().sort((a, b) => cmpInf(a, b, S.by[S.by[o?.m] ? o.m : first][1]));
+  if (o?.m !== 'own') return out;
+  const at = x => { const i = (o.ids || []).indexOf(S.id(x)); return i < 0 ? 1e6 : i; };   // あとから増えたものは下に
+  return out.sort((a, b) => at(a) - at(b));
+}
+const sortBtn = (kind, n) => n > 1 ? `<div class="sortbar"><button data-sort="${kind}">⇅ 並び替え</button></div>` : '';
+function sortForm(kind, key, list) {
+  const S = SORTS[kind]; let m = orders[key]?.m || Object.keys(S.by)[0], cur = sorted(kind, key, list), busy = false;
+  openModal(`<h2>${S.t}の並び替え</h2><form id="sf">${Object.entries(S.by).map(([k, [t]]) => [k, t]).concat([['own', '自分で決めた順']]).map(([k, t]) => `<label class="chk thin"><input type="radio" name="m" value="${k}"${k === m ? ' checked' : ''}>${t}</label>`).join('')}</form>
+    <p class="small">▲▼を押すと、好きな順に動かせます。</p><div id="sl"></div>
+    <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">この順にする</button></div>`,
   box => {
-    const go = box.querySelector('#go'), er = box.querySelector('#mErr');
-    go.addEventListener('click', async () => {
-      const rs = box.querySelector('#rs').value.trim();
-      if (!rs) { er.textContent = '理由を入れてください。'; return; }
-      if (!online()) { er.textContent = 'オフラインのため取り消せません。'; return; }
-      if (go.dataset.busy) return; go.dataset.busy = 1; go.disabled = true; go.textContent = '送信中…';
-      try {
-        await runTransaction(db, async tx => {
-          const s = await tx.get(doc(db, 'teams', tid, coll, t.id)); const x = s.data();
-          if (!s.exists() || x.last !== h.id) throw { code: 'aborted' };
-          const hid = newId();
-          tx.set(doc(db, 'teams', tid, 'history', hid), { timerId: t.id, tcoll: coll, label: h.label, base: h.base, kind: 'undo', undoOf: h.id,
-            before: x.expiresAt, after: h.before, by: me.nick, byUid: uid, at: serverTimestamp(), reason: rs });
-          tx.update(s.ref, { expiresAt: h.before, last: hid, rev: x.rev + 1, by: me.nick + '（取り消し）', byUid: uid, appAt: now() });
-        });
-        closeModal(); render();
-      } catch (err) {
-        er.textContent = (err.code === 'aborted' ? 'この間に新しい更新があったため取り消せません。' : errText(err)) + '（取り消しはされていません）';
-        go.textContent = '取り消しを確定'; delete go.dataset.busy; go.disabled = false;
-      }
+    const f = box.querySelector('#sf'), sl = box.querySelector('#sl');
+    const draw = () => sl.innerHTML = cur.map((x, i) => `<div class="srow"><span>${esc(S.name(x))}</span><button data-mv="-1" data-i="${i}" aria-label="上へ"${i ? '' : ' disabled'}>▲</button><button data-mv="1" data-i="${i}" aria-label="下へ"${i < cur.length - 1 ? '' : ' disabled'}>▼</button></div>`).join('');
+    draw();
+    f.addEventListener('change', () => { m = f.m.value; if (m !== 'own') { cur = sorted(kind, key, list, { m }); draw(); } });
+    sl.addEventListener('click', e => {
+      const b = e.target.closest('[data-mv]'); if (!b) return; const i = +b.dataset.i, j = i + +b.dataset.mv; if (j < 0 || j >= cur.length) return;
+      [cur[i], cur[j]] = [cur[j], cur[i]]; m = 'own'; f.m.value = 'own'; draw(); sl.children[j].classList.add('moved');
     });
+    box.querySelector('#go').addEventListener('click', () => { if (busy) return; busy = true; saveOrder(key, m, m === 'own' ? cur.map(S.id) : []); closeModal(); render(); });
   });
-});
+}
+
+/* ---------- 巡回のチェック（拠点の書類に残すので、別の端末でも同じものが見える） ---------- */
+const patrolN = b => Array.from({ length: Math.max(0, Math.min(30, b.patrolCount || 0)) }, (_, i) => !!b.patrolDone?.['p' + (i + 1)]);
+function patrolBox(b) {
+  const ds = patrolN(b); if (!ds.length) return '';
+  const n = ds.filter(Boolean).length, id = esc(b.id), all = n === ds.length, at = millis(b.patrolAt), lock = canAdd() ? '' : ' disabled';
+  return `<div class="pbox${all ? ' all' : ''}"><div class="ptop"><b>巡回 <span class="num">${n}／${ds.length}</span>か所${all ? '　ぜんぶ回った！' : ''}</b>${n && canAdd() ? `<button data-pr="${id}">${all ? '次の巡回へ' : 'チェックを消す'}</button>` : ''}</div>
+    <div class="pchk">${ds.map((on, i) => `<button data-pc="${id}" data-n="${i + 1}" aria-pressed="${on}" aria-label="${i + 1}か所目"${lock}>${on ? '✓' : i + 1}</button>`).join('')}</div>
+    ${n && b.patrolBy ? `<div class="small">最後のチェック：${at ? ago(at) : 'たった今'}</div>` : ''}</div>`;
+}
+async function savePatrol(b, change) {
+  if (!online()) { info('チェックできません', 'オフラインのため送れません。電波のよい所でもう一度押してください。'); return; }
+  try { await updateDoc(doc(db, 'teams', tid, 'bases', b.id), { ...change, patrolBy: me.nick, patrolAt: serverTimestamp() }); }
+  catch (e) { info('チェックできませんでした', errText(e)); }
+}
+function resetPatrol(b) {
+  const ds = patrolN(b), go = () => savePatrol(b, { patrolDone: {} });
+  if (ds.every(Boolean)) { go(); return; }
+  openModal(`<h2>チェックを消す</h2><p>まだ回っていない所が${ds.filter(x => !x).length}か所あります。チェックをぜんぶ消して、最初からにしますか？</p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">消す</button></div>`,
+    box => box.querySelector('#go').addEventListener('click', () => { closeModal(); go(); }));
+}
 
 /* ---------- 拠点タブ（マップの一覧 → 拠点／期限が近い順） ---------- */
-let listMode = 'base', openMap = null;
+let listMode = 'base', openMap = null, openBase = null, basesReady = false;
 const editing = new Set();   // 「編集」を押している拠点（削除・名前の変更ボタンを出す）
 const hasFuel = g => Object.values(g.counts || {}).some(n => n > 0);
 const dinoPreset = () => presets().find(p => p.type === 'dino') || DEF_PRESETS.find(p => p.type === 'dino');
@@ -526,47 +485,55 @@ $('#box').addEventListener('click', e => {
   const i = b.parentNode.querySelector('input'); i.value = (parseInt(i.value) || 0) + +b.dataset.step; i.value = stepVal(i);
 });
 
-$('#mBase').addEventListener('click', () => { listMode = 'base'; render(); });
-$('#mDue').addEventListener('click', () => { listMode = 'due'; render(); });
+$('#mBase').addEventListener('click', () => { listMode = 'base'; nav.replaceState({ ...nav.state, ...place() }, ''); render(); });
+$('#mDue').addEventListener('click', () => { listMode = 'due'; nav.replaceState({ ...nav.state, ...place() }, ''); render(); });
 $('#regBtn').addEventListener('click', () => registerBase(openMap));
-$('#mapBack').addEventListener('click', () => { openMap = null; render(); scrollTo(0, 0); });
 
+const mapList = () => [...new Set(bases.map(b => b.map).concat(team?.personal ? chars.filter(c => !c.uploaded && c.map).map(c => c.map) : []))];
 function renderBases() {
-  const due = listMode === 'due';
-  $('#mBase').className = due ? '' : 'pri'; $('#mDue').className = due ? 'pri' : '';
-  $('#permNote').textContent = team?.personal || due ? '' : `追加：${PERM[permAdd()]}　削除：${PERM[permDel()]}（リーダーが決めます）`;
-  // 拠点があるマップと、（個人の管理では）キャラがいるマップを一覧に出す
-  const maps = [...new Set(bases.map(b => b.map).concat(team?.personal ? chars.filter(c => !c.uploaded && c.map).map(c => c.map) : []))].sort((a, b) => mapOrder(a) - mapOrder(b));
-  if (openMap && !maps.includes(openMap)) openMap = null;
-  $('#fMap').hidden = !due; $('#regBtn').hidden = due || !canAdd(); $('#mapBack').hidden = due || !openMap;
+  const maps = sorted('maps', 'maps:' + tid, mapList());   // 拠点があるマップと、キャラがいるマップ
+  if (basesReady) {   // 消した拠点・マップを開いたままなら、1つ上の一覧へ
+    const b = openBase && baseOf(openBase);
+    if (openBase && !b) { openBase = null; if (!bases.some(x => x.map === openMap)) openMap = null; } else if (b) openMap = b.map;
+    if (openMap && !maps.includes(openMap)) openMap = null;
+  }
+  const due = listMode === 'due' && !openMap;
+  $('#mBase').className = due ? '' : 'pri'; $('#mDue').className = due ? 'pri' : ''; $('#baseSeg').hidden = !!openMap;
+  $('#fMap').hidden = !due; $('#regBtn').hidden = due || !!openBase; $('#baseBar').hidden = !!openBase;
   $('#baseList').hidden = due; $('#list').hidden = !due;
   if (due) { renderTimers(); return; }
   $('#bulk').classList.remove('on');
   const t0 = now();
+  if (!basesReady) { $('#baseList').innerHTML = '<div class="empty">読み込み中…</div>'; return; }
+  if (openBase) { $('#baseList').innerHTML = baseCard(baseOf(openBase), t0); return; }   // 選んだ拠点の情報だけ
+  const near = (bs, w) => w === Infinity ? '' : `<span class="rbox">${ring(worstPct(bs, w, t0), w - t0)}<span class="rem num">${remHTML(w - t0)}</span></span>`;
   if (!openMap) {
-    $('#baseList').innerHTML = maps.length ? maps.map(m => {
+    $('#baseList').innerHTML = maps.length ? sortBtn('maps', maps.length) + maps.map(m => {
       const bs = bases.filter(b => b.map === m), cs = charsOn(m), w = Math.min(...bs.map(b => worstOf(b.id)), Infinity);
-      return `<button class="mapcard" data-map="${esc(m)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>${esc(m)}</b>${cs.length ? '<span class="cmark">★ キャラ</span>' : ''}<span class="arrow">›</span></span>
+      return `<button class="mapcard" data-map="${esc(m)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>${esc(m)}</b><span class="arrow">›</span></span>
         <span class="small">${bs.length ? `拠点 ${bs.length}か所・${w === Infinity ? 'タイマーなし' : 'いちばん近い期限'}` : '拠点なし'}</span>
-        ${w === Infinity ? '' : `<span class="rbox">${ring(worstPct(bs, w, t0), w - t0)}<span class="rem num">${remHTML(w - t0)}</span></span>`}
+        ${near(bs, w)}
         ${cs.length ? `<span class="chere">いるキャラ：${cs.map(c => esc(c.name)).join('、')}</span>` : ''}</button>`;
-    }).join('') : `<div class="empty">拠点がまだありません。${canAdd() ? '「＋ 拠点を登録」から、建材・ペット・発電機までまとめて登録できます。' : ''}</div>`;
+    }).join('') : '<div class="empty">拠点がまだありません。「＋ 拠点を登録」から、建材・ペット・発電機までまとめて登録できます。</div>';
     return;
   }
-  const bs = bases.filter(b => b.map === openMap).sort((a, b) => worstOf(a.id) - worstOf(b.id)), here = charsOn(openMap);
-  $('#baseList').innerHTML = `<h2 class="mapname">${esc(openMap)}<small>${bs.length}か所</small></h2>
-    ${here.length ? `<p class="chere">★ このマップにいるキャラ：${here.map(c => esc(c.name) + (c.server ? `（サーバー ${esc(c.server)}）` : '')).join('、')}</p>` : ''}
-    ${bs.length ? bs.map(b => baseCard(b, t0)).join('') : '<div class="empty">このマップには拠点がありません。</div>'}`;
+  const bs = sorted('bases', `bases:${tid}:${openMap}`, bases.filter(b => b.map === openMap));
+  $('#baseList').innerHTML = bs.length ? sortBtn('bases', bs.length) + bs.map(b => {
+    const w = worstOf(b.id), ds = patrolN(b);
+    return `<button class="mapcard" data-base="${esc(b.id)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>サーバー <span class="num">${esc(b.server)}</span></b><span class="arrow">›</span></span>
+      ${b.name || b.memo ? `<span class="small">${esc([b.name, b.memo].filter(Boolean).join('・'))}</span>` : ''}
+      <span class="small">${w === Infinity ? 'タイマーなし' : 'いちばん近い期限'}${ds.length ? `・巡回 ${ds.filter(Boolean).length}／${ds.length}か所` : ''}</span>${near([b], w)}</button>`;
+  }).join('') : '<div class="empty">このマップには拠点がありません。</div>';
 }
 
 function baseCard(b, t0) {
   const ts = baseTimers(b.id), gs = gens.filter(g => g.baseId === b.id).sort((x, y) => String(x.name).localeCompare(String(y.name), 'ja'));
   const ed = editing.has(b.id), id = esc(b.id), picked = ts.filter(t => sel.has(t.id)).length;
-  const info = [b.patrolCount > 0 ? `巡回 ${b.patrolCount}か所` : '', b.patrol ? '巡回：' + b.patrol : '', b.memo || '', b.petsMemo ? 'ペットのメモ：' + b.petsMemo : ''].filter(Boolean);
+  const info = [b.patrol ? '巡回：' + b.patrol : '', b.memo || '', b.petsMemo ? 'ペットのメモ：' + b.petsMemo : ''].filter(Boolean);
   const tRows = ts.map(t => {
     const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
     return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>
-      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}${t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}">建材変更</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div></div></div>`;
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}${ed && t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}">建材変更</button>` : ''}</div></div></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
@@ -577,12 +544,14 @@ function baseCard(b, t0) {
   return `<div class="panel" style="border-color:${edgeOf(worstOf(b.id), t0)}">
     <div class="trow top0"><div>${b.name ? `<div class="srv">サーバー <span class="num">${esc(b.server)}</span></div><h2 class="bname">${esc(b.name)}</h2>` : `<h2 class="bname">サーバー <span class="num">${esc(b.server)}</span></h2>`}${info.map(x => `<div class="patrol">${esc(x)}</div>`).join('')}</div>
       ${canAdd() || canDel() ? `<button data-ed="${id}"${ed ? ' class="pri"' : ''}>${ed ? '完了' : '編集'}</button>` : ''}</div>
+    ${patrolBox(b)}
     ${ed && canAdd() ? `<button class="full" data-eb="${id}">拠点の情報を変える</button>` : ''}
     ${tRows}
     ${ts.length ? `<div class="row">${ts.length > 1 ? `<button data-all="${id}">${picked === ts.length ? 'チェックを外す' : 'すべてチェック'}</button>` : ''}<button class="pri grow" data-upsel="${id}"${picked ? '' : ' disabled'}>${picked ? `チェックした${picked}件を更新` : '更新するものにチェック'}</button></div>` : ''}
     ${gRows}
+    ${!ed && !ts.length && !gs.length && canAdd() ? '<p class="small">タイマーも発電機もまだありません。右上の「編集」を押すと足せます。</p>' : ''}
     <div class="pets"><span>恐竜・ペット：${pets}</span><button data-pets="${id}">変える</button></div>
-    ${canAdd() ? `<div class="row" style="margin-top:8px"><button data-at="${id}">＋ タイマー</button><button data-ag="${id}">＋ 発電機</button></div>` : ''}
+    ${ed && canAdd() ? `<div class="row" style="margin-top:8px"><button data-at="${id}">＋ タイマー</button><button data-ag="${id}">＋ 発電機</button></div>` : ''}
     ${ed && canDel() ? `<button class="danger full" data-db="${id}">この拠点を削除</button>` : ''}
   </div>`;
 }
@@ -590,10 +559,14 @@ function baseCard(b, t0) {
 $('#baseList').addEventListener('change', e => { const id = e.target.dataset.sel; if (!id) return; e.target.checked ? sel.add(id) : sel.delete(id); renderBases(); });
 $('#baseList').addEventListener('click', e => {
   const bt = e.target.closest('button'); if (!bt) return; const d = bt.dataset;
-  if (d.map) { openMap = d.map; render(); scrollTo(0, 0); }
+  if (d.map) { const bs = bases.filter(b => b.map === d.map); goTo({ view: 'bases', openMap: d.map, openBase: bs.length === 1 ? bs[0].id : null }); }   // 1つだけなら、そのまま拠点へ
+  if (d.base) goTo({ view: 'bases', openMap, openBase: d.base });
   if (d.ed) { editing.has(d.ed) ? editing.delete(d.ed) : editing.add(d.ed); render(); }
-  if (d.man) manualInput(d.man);
   if (d.mat) changeMat(d.mat);
+  if (d.sort === 'maps') sortForm('maps', 'maps:' + tid, mapList());
+  if (d.sort === 'bases') sortForm('bases', `bases:${tid}:${openMap}`, bases.filter(b => b.map === openMap));
+  if (d.pc) { const b = baseOf(d.pc); if (b) savePatrol(b, { [`patrolDone.p${d.n}`]: !b.patrolDone?.['p' + d.n] }); }
+  if (d.pr) { const b = baseOf(d.pr); if (b) resetPatrol(b); }
   if (d.all) { const ts = baseTimers(d.all), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
   if (d.upsel) {
     const ids = baseTimers(d.upsel).filter(t => sel.has(t.id)).map(t => t.id);
@@ -618,7 +591,7 @@ $('#baseList').addEventListener('click', e => {
   }
 });
 function askDelete(msg, fn) {
-  openModal(`<h2>確認</h2><p>${esc(msg)}更新履歴は残ります。</p><p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="danger" id="go">OK</button></div>`,
+  openModal(`<h2>確認</h2><p>${esc(msg)}</p><p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="danger" id="go">OK</button></div>`,
     box => box.querySelector('#go').addEventListener('click', async ev => {
       const go = ev.currentTarget; if (go.dataset.busy) return; go.dataset.busy = 1; go.disabled = true;
       try { await fn(); closeModal(); render(); } catch (err) { box.querySelector('#mErr').textContent = errText(err); delete go.dataset.busy; go.disabled = false; }
@@ -741,7 +714,7 @@ function changeMat(id) {
           tx.delete(ref);
           tx.set(doc(db, 'teams', tid, 'timers', nid), { ...timerDoc(t.baseId, p, named ? f.l.value.trim().slice(0, 40) : ''), expiresAt: expOfNew(p, now(), s.data().expiresAt) });
         });
-      } catch (err) { if (err.code === 'aborted') return '他のメンバーが先に更新しました。いったん閉じて、最新の値を見てからもう一度操作してください。'; throw err; }
+      } catch (err) { if (err.code === 'aborted') return '別の端末で先に更新しました。いったん閉じて、最新の値を見てからもう一度操作してください。'; throw err; }
       if (sel.delete(id)) sel.add(nid);
     });
   });
@@ -792,36 +765,15 @@ function petsForm(id) {
 }
 
 /* ---------- マイページ：あなただけのページ。拠点管理とキャラ管理の入り口 ---------- */
-const spaces = {};   // 場所（個人の管理・チーム）ごとの { bases, exp[] }
-let spacesAt = 0;
-const expOf = (ts, gs) => ts.map(t => t.expiresAt).concat(gs.filter(hasFuel).map(g => g.expiresAt));
-async function loadSpaces() {
-  if (Date.now() - spacesAt < MIN) return; spacesAt = Date.now();
-  await Promise.all(myTeams.filter(t => t.id !== tid).map(async t => {
-    try {
-      const [b, ts, gs] = await Promise.all(['bases', 'timers', 'gens'].map(c => getDocs(collection(db, 'teams', t.id, c))));
-      spaces[t.id] = { bases: b.size, exp: expOf(ts.docs.map(d => d.data()), gs.docs.map(d => d.data())) };
-      if (!t.personal) touch(t.id);
-    } catch (e) { spacesAt = 0; /* 読めなかったら、次に開いたときにもう一度 */ }
-  }));
-  if (view === 'home') render();
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden && tid) loadSpaces(); });
 function renderHome() {
-  const t0 = now(), near = e => e.filter(x => x > t0 && x - t0 < 24 * H).length, dead = e => e.filter(x => x <= t0).length;
-  const list = sortedTeams(), sum = f => list.reduce((s, t) => s + (spaces[t.id] ? f(spaces[t.id]) : 0), 0);
-  const tn = sum(s => near(s.exp)), td = sum(s => dead(s.exp));
-  const cnt = (n, d) => (n ? `　<span style="color:var(--bad);white-space:nowrap">24時間以内 ${n}件</span>` : '') + (d ? `　<span style="color:var(--sub);white-space:nowrap">期限切れ ${d}件</span>` : '');
-  $('#homeBases').innerHTML = `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${sum(s => s.bases)}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>
-    ${list.map(t => { const s = spaces[t.id]; return `<button class="line" data-space="${esc(t.id)}"><span>${esc(t.personal ? '個人' : `チーム「${t.name}」`)}　${s ? `${s.bases}件${cnt(near(s.exp), dead(s.exp))}` : '読み込み中…'}</span><span class="arrow">›</span></button>`; }).join('')}`;
-  const cur = list.find(t => t.id === tid);   // 枠を押したときに開くところ（いま使っている管理）
-  $('#openBases').textContent = list.length > 1 && cur ? `${cur.personal ? '個人' : `「${cur.name}」`}の拠点を開く ›` : '拠点一覧を開く ›';
+  const t0 = now(), exp = timers.map(t => t.expiresAt).concat(gens.filter(hasFuel).map(g => g.expiresAt));
+  const tn = exp.filter(x => x > t0 && x - t0 < 24 * H).length, td = exp.filter(x => x <= t0).length;
+  $('#homeBases').innerHTML = !basesReady ? '<p class="small">読み込み中…</p>' : `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${bases.length}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>`;
   $('#homeChars').innerHTML = chars.length ? `<p style="margin:0 0 4px"><b>キャラ ${chars.length}人</b></p>${chars.slice().sort((a, b) => a.uploaded - b.uploaded || mapOrder(a.map) - mapOrder(b.map)).slice(0, 6).map(c => `<div>・${esc(c.name)}：${c.uploaded ? 'アップロード中' : esc(c.map)}</div>`).join('')}${chars.length > 6 ? `<div class="small">ほか ${chars.length - 6}人</div>` : ''}` : '<p class="small">キャラはまだ登録されていません。</p>';
 }
-$('#homeBases').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (!b) return; openMap = null; listMode = 'base'; if (b.dataset.space !== tid) openTeam(b.dataset.space); setView('bases'); });
-// 枠のどこを押しても開く。中の行（個人・チームごと）は、押したものを開く
-$('#tapBases').addEventListener('click', e => { if (e.target.closest('[data-space]') || !tid) return; openMap = null; listMode = 'base'; setView('bases'); });
-$('#tapChars').addEventListener('click', () => { openChar = null; setView('chars'); });
+// 枠のどこを押しても開く
+$('#tapBases').addEventListener('click', () => { if (tid) goTo({ view: 'bases', listMode: 'base' }); });
+$('#tapChars').addEventListener('click', () => goTo({ view: 'chars' }));
 document.addEventListener('touchstart', () => {}, { passive: true });   // iPhoneで、押している間の色を出すために必要
 
 /* ---------- キャラクター（完全に個人のもの：いつも「個人の管理」に入れる） ---------- */
@@ -875,16 +827,19 @@ const bossText = (key, mask) => {
 function renderChars() {
   const c = chars.find(x => x.id === openChar);
   if (!c) {
-    $('#charView').innerHTML = `<div class="bar"><button data-home>‹ マイページ</button></div><h2 class="mapname">キャラクター管理</h2>
-      <p class="small">あなたのキャラだけの記録です（ほかの人には見えません）。押すと詳しく見られます。</p><button class="pri full" data-new>＋ キャラを登録</button>
-      ${chars.length ? chars.map(x => `<button class="mapcard" data-char="${esc(x.id)}" style="--c:${x.uploaded ? 'var(--dead)' : 'var(--warn)'}"><span class="mt"><b style="color:var(--ink)">${esc(x.name)}</b><span class="num" style="color:var(--acc)">Lv上限 ${levelCap(x.bosses)}</span><span class="arrow">›</span></span><span class="${x.uploaded ? 'small' : 'chere'}">${esc(charPlace(x))}</span></button>`).join('') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
+    const list = sorted('chars', 'chars', chars);
+    const row = x => `<button class="crow" data-char="${esc(x.id)}"><span class="cn"><b>${esc(x.name)}</b><span class="small">${!x.uploaded && x.server ? `サーバー ${esc(x.server)}　` : ''}Lv上限 <span class="num">${levelCap(x.bosses)}</span></span></span><span class="arrow">›</span></button>`;
+    const card = (t, cs, up) => `<div class="panel cmap${up ? ' up' : ''}"><div class="mt"><b>${esc(t)}</b><span class="small"><span class="num">${cs.length}</span>人</span></div>${cs.map(row).join('')}</div>`;
+    // 並びは拠点のマップ一覧と同じ。マップにいないキャラは最後にまとめる
+    const ms = sorted('maps', 'maps:' + tid, [...new Set(list.filter(c => !c.uploaded).map(c => c.map))]), ups = list.filter(c => c.uploaded);
+    $('#charView').innerHTML = `<button class="pri full" data-new style="margin-bottom:10px">＋ キャラを登録</button>
+      ${sortBtn('chars', chars.length)}${chars.length ? ms.map(m => card(m || 'マップ未設定', list.filter(c => !c.uploaded && c.map === m))).join('') + (ups.length ? card('アップロード中（マップにいない）', ups, true) : '') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
     return;
   }
   const tribe = MAPS.filter(m => c.maps[m] > 0), ex = CAP_EXTRAS.filter(([k]) => c.bosses[k] > 0).map(e => e[1]), byMap = {};
   Object.entries(c.bosses).filter(([k, v]) => v > 0 && k.includes('|') && !k.startsWith('extra|')).forEach(([k, v]) => (byMap[k.split('|')[0]] ||= []).push(bossText(k, v)));
   const bossMaps = Object.keys(byMap).sort((a, b) => mapOrder(a) - mapOrder(b));
-  $('#charView').innerHTML = `<div class="bar"><button data-list>‹ キャラ一覧</button></div>
-    <div class="panel" style="border-color:${c.uploaded ? 'var(--dead)' : 'var(--warn)'}"><div class="trow top0"><h2>${esc(c.name)}</h2><button data-edit>変える</button></div>
+  $('#charView').innerHTML = `<div class="panel" style="border-color:${c.uploaded ? 'var(--dead)' : 'var(--warn)'}"><div class="trow top0"><h2>${esc(c.name)}</h2><button data-edit>変える</button></div>
       <div class="small">今いるところ</div><b${c.uploaded ? '' : ' class="chere"'}>${esc(charPlace(c))}</b>
       <div class="small">トライブに入っているマップ</div><div>${tribe.length ? tribe.map(esc).join('、') : 'まだ入れていません'}</div><div class="small">記録した日：${fmtDate(c.at)}</div></div>
     <div class="panel" style="border-color:var(--acc)"><div class="trow top0"><h2>ボスとレベル上限</h2><button class="pri" data-boss>ボスを記録</button></div>
@@ -894,114 +849,57 @@ function renderChars() {
 }
 $('#charView').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset, c = chars.find(x => x.id === openChar);
-  if ('home' in d) setView('home');
-  if ('list' in d) { openChar = null; render(); scrollTo(0, 0); }
-  if (d.char) { openChar = d.char; render(); scrollTo(0, 0); }
+  if (d.char) goTo({ view: 'chars', openChar: d.char });
+  if (d.sort) sortForm('chars', 'chars', chars);
   if ('new' in d) charForm(null);
   if ('edit' in d && c) charForm(c);
   if ('boss' in d && c) bossForm(c);
 });
 function charForm(c) {
-  if (!personalId()) { info('登録できません', '個人の管理をまだ読みこめていません。電波のよい所で開き直してください。'); return; }
-  const ms = MAPS.filter(m => m !== 'その他');
+  if (!personalId()) { info('登録できません', 'データをまだ読みこめていません。電波のよい所で開き直してください。'); return; }
+  const ms = MAPS.filter(m => m !== 'その他'), bosses = {};   // 新しく登録するときは、ボスもいっしょに入れられる
   openModal(`<h2>${c ? 'キャラを変える' : 'キャラを登録'}</h2><form id="cf"><div class="form"><label class="wide">キャラの名前<input name="nm" maxlength="30" value="${esc(c?.name)}" placeholder="例：あさの"></label>
       <label class="wide">いまどこ？<select name="up"><option value="">マップにいる</option><option value="1"${c?.uploaded ? ' selected' : ''}>アップロード中</option></select></label></div>
     <div class="form" id="cMap" style="margin-top:10px"${c?.uploaded ? ' hidden' : ''}><label>マップ${mapSel(c?.map || MAPS[0])}</label><label>サーバー番号（なくてもよい）<input name="server" inputmode="numeric" maxlength="10" value="${esc(c?.server)}" placeholder="例：2154"></label></div>
     <h3 class="sub2">トライブに入っているマップ</h3>${ms.map((m, i) => `<label class="chk thin"><input type="checkbox" name="t${i}"${c?.maps[m] > 0 ? ' checked' : ''}>${esc(m)}</label>`).join('')}</form>
+    ${c ? '' : `<details class="bossbox"><summary>★ ボスを記録する<small>倒したボスとレベル上限。あとからでも入れられます</small></summary>${bossFields(null, bosses)}</details>`}
     ${saveBtns('保存')}${c ? '<button class="danger full" id="cDel">このキャラを削除</button>' : ''}`,
   box => {
-    const f = box.querySelector('#cf');
+    const f = box.querySelector('#cf'); if (!c) bossMount(box, bosses);
     f.up.addEventListener('change', () => box.querySelector('#cMap').hidden = !!f.up.value);
     box.querySelector('#cDel')?.addEventListener('click', () => askDelete(`キャラ「${c.name}」を削除します。`, async () => { await deleteDoc(charRef(c.id)); openChar = null; }));
     modalSave(box, async () => {
       const name = f.nm.value.trim().slice(0, 30), up = !!f.up.value; if (!name) return 'キャラの名前を入れてください。';
       const x = { name, uploaded: up, map: up ? '' : f.map.value, server: up ? '' : f.server.value.trim().slice(0, 10), by: me?.nick || store.get('ak.nick') || 'わたし', byUid: uid,
         maps: Object.fromEntries(ms.map((m, i) => [m, f['t' + i].checked ? c?.maps[m] || 1 : 0]).filter(([, v]) => v)) };
+      const beaten = Object.fromEntries(Object.entries(bosses).filter(([, v]) => v)); if (!c && Object.keys(beaten).length) x.bosses = beaten;
       await (c ? updateDoc(charRef(c.id), x) : setDoc(charRef(newId()), x));
     });
   });
 }
 // ボスを倒した記録：難易度ごとに 1＝ガンマ、2＝ベータ、4＝アルファ を足した数で残す
-function bossForm(c) {
-  const bosses = { ...c.bosses }, on = (k, bit) => (bosses[k] || 0) & bit ? 'pri' : '';
-  const maps = MAPS.filter(m => BOSSES[m]).sort((a, b) => (c.maps[b] > 0) - (c.maps[a] > 0));
+function bossFields(c, bosses) {
+  const on = (k, bit) => (bosses[k] || 0) & bit ? 'pri' : '';
+  const inTribe = m => c?.maps[m] > 0, maps = MAPS.filter(m => BOSSES[m]).sort((a, b) => inTribe(b) - inTribe(a));
   const row = (m, d) => `<div class="boss"><span${d.ascend ? ' class="chere"' : ''}>${d.ascend ? '★' : ''}${esc(d.n)}</span><span class="tiers">${(d.tiers ? TIERS : ['倒した']).map((t, i) => `<button class="${on(`${m}|${d.n}`, 1 << i)}" data-k="${esc(`${m}|${d.n}`)}" data-bit="${1 << i}">${t}</button>`).join('')}</span></div>`;
-  openModal(`<h2>${esc(c.name)} のボス</h2><p class="small">倒した難易度を押すと色がつきます。最後に「保存」を押してください。★のボスはレベル上限が上がります（ガンマ+5・ベータ+10・アルファ+15）。</p>
+  return `<p class="small">倒した難易度を押すと色がつきます。最後に「保存」を押してください。★のボスはレベル上限が上がります（ガンマ+5・ベータ+10・アルファ+15）。</p>
     <p id="cap" style="color:var(--acc);font-weight:700"></p>
     <div class="brow"><b style="color:var(--acc)">ボス以外で上限が上がるもの</b>${CAP_EXTRAS.map(([k, l, lv]) => `<button class="full ${on(k, 1)}" data-k="${esc(k)}" data-bit="1">${esc(l)}（+${lv}）</button>`).join('')}</div>
-    ${maps.map(m => `<div class="brow"><b style="color:var(--acc)">${esc(m)}</b>${c.maps[m] > 0 ? '<span class="chere">（トライブ加入）</span>' : ''}${BOSSES[m].map(d => row(m, d)).join('')}</div>`).join('')}${saveBtns('保存')}`,
-  box => {
+    ${maps.map(m => `<div class="brow"><b style="color:var(--acc)">${esc(m)}</b>${inTribe(m) ? '<span class="chere">（トライブ加入）</span>' : ''}${BOSSES[m].map(d => row(m, d)).join('')}</div>`).join('')}`;
+}
+function bossMount(box, bosses) {
     const cap = () => box.querySelector('#cap').textContent = `このキャラのレベル上限：Lv ${levelCap(bosses)}（最大 ${MAX_CAP}）`; cap();
     box.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
       const k = b.dataset.k, bit = +b.dataset.bit; bosses[k] = (bosses[k] || 0) ^ bit; b.classList.toggle('pri', !!(bosses[k] & bit)); cap();
     }));
+}
+function bossForm(c) {
+  const bosses = { ...c.bosses };
+  openModal(`<h2>${esc(c.name)} のボス</h2>${bossFields(c, bosses)}${saveBtns('保存')}`, box => {
+    bossMount(box, bosses);
     modalSave(box, async () => { await updateDoc(charRef(c.id), { bosses }); });
   });
 }
-
-/* ---------- チーム管理 ---------- */
-function renderTeam() {
-  $('#code').textContent = team?.personal ? '' : (team?.code || '');
-  $('#regen').hidden = !isAdmin();
-  const L = leaderId(), rank = m => m.id === L ? 0 : m.role === 'admin' ? 1 : 2;
-  $('#leaderPanel').hidden = !isLeader();
-  if (isLeader()) {
-    $('#permAdd').value = permAdd(); $('#permDel').value = permDel();
-    const others = members.filter(m => m.id !== uid);
-    $('#giveTo').innerHTML = others.length ? others.map(m => `<option value="${esc(m.id)}">${esc(m.nick)}</option>`).join('') : '<option value="">（ほかのメンバーがいません）</option>';
-    $('#giveBtn').disabled = !others.length;
-  }
-  const noLeader = !team?.personal && members.length > 0 && !members.some(m => m.id === L);
-  const lm = members.find(m => m.id === L);
-  const away = !team?.personal && lm && seenOf(lm) > 0 && now() - seenOf(lm) > AWAY_DAYS * D;
-  $('#awayPanel').hidden = !(away && isAdmin() && !isLeader());
-  if (away && lm) $('#awayText').textContent = `リーダーの${lm.nick}さんが最後にアプリを使ったのは ${fmtDate(seenOf(lm))} です。管理者のあなたがリーダーを引き継げます。`;
-  $('#noLeaderPanel').hidden = !(noLeader && isAdmin());
-  if (noLeader && isAdmin()) $('#newLeader').innerHTML = members.map(m => `<option value="${esc(m.id)}">${esc(m.nick)}</option>`).join('');
-  $('#memList').innerHTML = members.slice().sort((a, b) => rank(a) - rank(b)).map(m => `
-    <div class="trow"><span><b>${esc(m.nick)}</b>${m.id === uid ? '（あなた）' : ''}　<span class="kind">${m.id === L ? 'リーダー' : m.role === 'admin' ? '管理者' : 'メンバー'}</span><br><span class="small">最後に使った日 ${fmtDate(seenOf(m))}</span></span>
-    ${canKick(m) ? `<span class="row"><button data-role="${esc(m.id)}">${m.role === 'admin' ? '一般にする' : '管理者にする'}</button><button class="danger" data-kick="${esc(m.id)}">除名</button></span>` : ''}</div>`).join('');
-}
-$('#copyCode').addEventListener('click', async () => {
-  const txt = `ARK Keeper のチーム「${team?.name}」に参加してね\n${location.origin}${location.pathname}\n招待コード：${team?.code}`;
-  try { await navigator.clipboard.writeText(txt); $('#copyCode').textContent = 'コピーしました'; } catch (e) { $('#copyCode').textContent = 'コピーできませんでした'; }
-  setTimeout(() => $('#copyCode').textContent = '招待文をコピー', 2000);
-});
-$('#regen').addEventListener('click', () => askDelete('招待コードを新しくします。古いコードでは参加できなくなります（今のメンバーはそのまま）。', async () => {
-  const code = newCode(), b = writeBatch(db);
-  b.update(doc(db, 'teams', tid), { code }); b.set(doc(db, 'codes', code), { teamId: tid });
-  if (team.code) b.delete(doc(db, 'codes', team.code));
-  await b.commit();
-}));
-$('#memList').addEventListener('click', e => {
-  const r = e.target.dataset.role, k = e.target.dataset.kick;
-  if (r) { const m = members.find(x => x.id === r); askDelete(`${m.nick} を${m.role === 'admin' ? '一般メンバー' : '管理者'}にします。`, () => updateDoc(doc(db, 'teams', tid, 'members', r), { role: m.role === 'admin' ? 'member' : 'admin' })); }
-  if (k) { const m = members.find(x => x.id === k); askDelete(`${m.nick} をチームから外します。`, () => deleteDoc(doc(db, 'teams', tid, 'members', k))); }
-});
-async function setTeam(fields, okMsg) {
-  if (!online()) { info('できません', 'オフラインのため変更できません。'); return; }
-  try { await updateDoc(doc(db, 'teams', tid), fields); } catch (err) { info('変更できませんでした', errText(err)); render(); }
-}
-$('#permAdd').addEventListener('change', () => setTeam({ perms: { add: $('#permAdd').value, del: permDel() } }));
-$('#permDel').addEventListener('change', () => setTeam({ perms: { add: permAdd(), del: $('#permDel').value } }));
-$('#giveBtn').addEventListener('click', () => {
-  const id = $('#giveTo').value; const m = members.find(x => x.id === id); if (!m) return;
-  askDelete(`${m.nick} にリーダーをゆずります。あなたは今の役割のまま残り、権限の設定は変えられなくなります。`, () => updateDoc(doc(db, 'teams', tid), { leader: id }));
-});
-$('#takeBtn').addEventListener('click', () => askDelete('あなたがこのチームのリーダーになります。', () => updateDoc(doc(db, 'teams', tid), { leader: uid })));
-$('#newLeaderBtn').addEventListener('click', () => {
-  const id = $('#newLeader').value; const m = members.find(x => x.id === id); if (!m) return;
-  askDelete(`${m.nick} をリーダーにします。`, () => updateDoc(doc(db, 'teams', tid), { leader: id }));
-});
-$('#leave').addEventListener('click', () => {
-  if (isLeader() && members.length > 1) { info('脱退できません', 'あなたはリーダーです。先に「リーダーをゆずる」で、ほかのメンバーにゆずってください。'); return; }
-  askDelete(`チーム「${team?.name}」から脱退します。`, async () => {
-    const id = tid; stopListening();
-    await deleteDoc(doc(db, 'teams', id, 'members', uid));
-    await deleteDoc(doc(db, 'users', uid, 'teams', id)).catch(() => {});
-    await loadMyTeams(); const p = myTeams.find(x => x.personal) || myTeams[0]; delete spaces[id]; p ? openTeam(p.id) : showGate('チームから脱退しました。');
-  });
-});
 
 /* ---------- Googleアカウント（PCとスマホで同じデータを使う） ---------- */
 const googleOf = u => u?.providerData.find(p => p.providerId === 'google.com');
@@ -1021,12 +919,12 @@ async function warmPopup() {
 }
 async function switchAccount(fn) {
   switching = true; stopListening();
-  try { await fn(); store.set('ak.team', ''); } finally { location.reload(); }
+  try { await fn(); } finally { nav.replaceState(null, ''); location.reload(); }
 }
 // 別の端末で使っているGoogleアカウントへ切りかえる。この端末の記録は、先にそのアカウントへ写す
 function askMerge(cred) {
-  openModal(`<h2>別の端末のデータに切りかえます</h2><p>このGoogleアカウントは、別の端末で使われています。この端末に記録があれば、そのアカウントに足してから切りかえます。参加中のチームも引きつぎます。</p>
-    <p class="small">個人の更新履歴は引きつがれません。両方の端末に同じ拠点を登録していると2つ並ぶので、いらないほうを消してください。</p>
+  openModal(`<h2>別の端末のデータに切りかえます</h2><p>このGoogleアカウントは、別の端末で使われています。この端末に記録があれば、そのアカウントに足してから切りかえます。</p>
+    <p class="small">両方の端末に同じ拠点を登録していると2つ並ぶので、いらないほうを消してください。</p>
     <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">まとめて切りかえる</button></div>`,
   box => box.querySelector('#go').addEventListener('click', async ev => {
     const go = ev.currentTarget, err = box.querySelector('#mErr'); if (go.disabled) return;
@@ -1109,13 +1007,11 @@ $('#gLogout').addEventListener('click', () => openModal('<h2>ログアウト</h2
 /* ---------- 設定 ---------- */
 function renderSettings() {
   renderAccount();
-  if (document.activeElement !== $('#nickIn')) $('#nickIn').value = me?.nick || '';
   if (!$('#fuelList').contains(document.activeElement)) renderFuels();
   $('#presetList').innerHTML = presets().map((p, i) => `<div class="trow"><span>${esc(p.label)}</span><label class="row">${isAdmin() ? `<input type="number" min="0.1" max="60" step="0.5" data-pi="${i}" value="${p.d}" class="w90">` : `<b class="num">${p.d}</b>`}日</label></div>`).join('');
-  $('#presetNote').textContent = isAdmin() ? '変更はチーム全員に反映されます。' : '変更できるのは管理者です。';
 }
 function renderFuels() {
-  $('#fuelNote').textContent = isAdmin() ? '変更はチーム全員に反映されます（分で入れます）。' : '変更できるのは管理者です。';
+  $('#fuelNote').textContent = '（分で入れます）';
   $('#fuelList').innerHTML = fuels().map((f, i) => `<div class="trow"><span>${esc(f.label)}</span><label class="row">${isAdmin() ? `<input type="number" min="0.01" step="0.01" data-fi="${i}" value="${Math.round(f.sec / 60 * 100) / 100}" class="w90">分` : `<b class="num">${secText(f.sec)}</b>`}</label></div>`).join('');
 }
 $('#fuelList').addEventListener('change', async e => {
@@ -1130,13 +1026,8 @@ $('#presetList').addEventListener('change', async e => {
   const ps = presets().map(p => ({ ...p })); ps[i].d = v;
   try { await updateDoc(doc(db, 'teams', tid), { presets: ps }); } catch (err) { info('保存できませんでした', errText(err)); }
 });
-$('#nickForm').addEventListener('submit', async e => {
-  e.preventDefault(); const v = $('#nickIn').value.trim().slice(0, 20); if (!v) return;
-  try { await updateDoc(doc(db, 'teams', tid, 'members', uid), { nick: v }); store.set('ak.nick', v); $('#nickSaved').textContent = '保存しました'; }
-  catch (err) { $('#nickSaved').textContent = errText(err); }
-});
 $('#bkCopy').addEventListener('click', async () => {
-  const j = JSON.stringify({ exportedAt: new Date(now()).toISOString(), team: { name: team?.name }, bases, timers, gens, history, chars }, null, 1);
+  const j = JSON.stringify({ exportedAt: new Date(now()).toISOString(), team: { name: team?.name }, bases, timers, gens, chars }, null, 1);
   $('#bk').value = j;
   try { await navigator.clipboard.writeText(j); $('#bkCopy').textContent = 'コピーしました'; } catch (e) { $('#bk').select(); $('#bkCopy').textContent = '上の文字を選んでコピーしてください'; }
 });
@@ -1144,29 +1035,17 @@ $('#bkCopy').addEventListener('click', async () => {
 /* ---------- 全体描画 ---------- */
 function renderSync() {
   $('#net').textContent = online() ? `● 同期 ${lastSync ? fmtDate(lastSync) : '中…'}` : '● オフライン（更新できません）';
+  $('#topOff').hidden = online();
   $('#net').style.color = online() ? 'var(--ok)' : 'var(--bad)';
 }
 function render() {
   if (!tid) return;
-  const t0 = now();
-  if (team && lastSync) spaces[tid] = { bases: bases.length, exp: expOf(timers, gens) };
-  const list = sortedTeams(), myPage = view === 'home' || view === 'chars';
-  $('#teamSel').innerHTML = (myPage ? '<option value="__home" selected>マイページ</option>' : '') + list.map(t => `<option value="${esc(t.id)}"${!myPage && t.id === tid ? ' selected' : ''}>${esc(teamLabel(t.id === tid && team ? { ...team } : t))}</option>`).join('') + '<option value="__new">＋ チームに参加・作成</option>';
-  const personal = !!team?.personal;
-  document.body.classList.toggle('personal', personal); document.body.classList.toggle('mypage', myPage);
-  $('#modeNote').textContent = myPage ? 'ここはあなただけのページです。' : personal ? 'ここはあなただけが見られる個人の管理です。' : `チーム「${team?.name || ''}」のメンバー全員で共有しています。`;
-  $('#nickShow').textContent = me?.nick || '';
-  $('#roleShow').textContent = isLeader() ? 'リーダー' : isAdmin() ? '管理者' : 'メンバー';
+  $('#topbar').hidden = view === 'home'; $('#homeHead').hidden = view !== 'home';
+  $('#topTitle').textContent = view === 'bases' ? (openMap || '拠点一覧') : view === 'chars' ? (openChar ? 'キャラクター' : 'キャラ一覧') : '設定';
   renderSync();
-  $('#sBase').textContent = bases.length;
-  $('#sNear').textContent = timers.filter(t => t.expiresAt > t0 && t.expiresAt - t0 < 24 * H).length;
-  $('#sDead').textContent = timers.filter(t => t.expiresAt <= t0).length;
-  $('#sMem').textContent = members.length;
   const fm = $('#fMap').value;
   $('#fMap').innerHTML = '<option value="">すべてのマップ</option>' + [...new Set(bases.map(b => b.map))].map(m => `<option${m === fm ? ' selected' : ''}>${esc(m)}</option>`).join('');
   if (view === 'bases') renderBases();
-  if (view === 'history') renderHistory();
-  if (view === 'team') renderTeam();
   if (view === 'settings') renderSettings();
   if (view === 'home') renderHome();
   if (view === 'chars') renderChars();
