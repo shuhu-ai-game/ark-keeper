@@ -79,9 +79,23 @@ const ICON = {
   other: ic('<rect x="4.500" y="7" width="23" height="6" rx="2"/><path d="M6 14.500h20V24a2.500 2.500 0 0 1-2.500 2.500h-15A2.500 2.500 0 0 1 6 24zm6.500 2.500v2h7v-2z"/>'),
   power: ic('<path d="M18.600 4.200 8 17.200c-.7.900-.1 2.100 1 2.100h5.300L13 27c-.2 1.400 1.500 2.100 2.400 1L25 15.500c.7-.9.100-2.200-1-2.200h-4.500l1.500-8c.2-1.400-1.500-2.200-2.400-1.100z"/>')
 };
-// 残り時間のゲージ（16ます）。少しでも残っていれば1ますは光らせる
 const pctOf = (ms, total) => total > 0 ? Math.max(0, Math.min(1, ms / total)) : 0;
-const gauge = (p, label = '残り時間の割合') => `<div class="gauge" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100">${Array.from({ length: 16 }, (_, i) => { const on = p * 16 - i; return `<i${on >= 1 || (i === 0 && p > 0) ? ' class="on"' : on > 0 ? ' class="on half"' : ''}></i>`; }).join('')}</div>`;
+// 残り時間の輪っかと、まんなかの顔。残りが減ると輪が短くなり、顔がこまっていく（発電機は豆電球の顔）
+const FACE = { ok: ['#8af2d0', '#27bd92'], warn: ['#ffe395', '#eda82a'], bad: ['#ffc09a', '#ee7436'], crit: ['#ffa0b0', '#ee3f5d'], dead: ['#9f92c6', '#6d6096'] };
+const moodOf = (ms, gen) => ms <= 0 ? 'dead' : ms < 6*H ? 'crit' : ms < 24*H ? 'bad' : ms < 48*H && !gen ? 'warn' : 'ok';
+const eyes = m => { const k = '#2a1c45', st = `fill="none" stroke="${k}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"`;
+  const dot = y => `<circle cx="23" cy="${y}" r="3.8" fill="${k}"/><circle cx="41" cy="${y}" r="3.8" fill="${k}"/><circle cx="24.300" cy="${y - 1.4}" r="1.300" fill="#fff"/><circle cx="42.300" cy="${y - 1.4}" r="1.300" fill="#fff"/>`;
+  const sweat = '<path d="M53 19q5.500 7.500 0 10q-5.500-2.500 0-10z" fill="#8fd4ff"/>';
+  return m === 'ok' ? `${dot(36)}<path d="M26 43.500q6 6 12 0" ${st}/>`
+    : m === 'warn' ? `${dot(37)}<path d="M28 46h8" ${st}/>`
+    : m === 'bad' ? `${dot(38)}<path d="M18 31.500l7-3M46 31.500l-7-3M27 47q2.500-3 5 0t5 0" ${st}/>${sweat}`
+    : m === 'crit' ? `<path d="M19 32l7 4-7 4M45 32l-7 4 7 4" ${st}/><ellipse cx="32" cy="47" rx="4.600" ry="4.200" fill="${k}"/>${sweat}`
+    : `<path d="M19 37q4 4 8 0M37 37q4 4 8 0M29 46h6" ${st}/>`; };
+const face = (m, gen) => { const [c, s] = FACE[m], ck = m === 'dead' ? '' : '<g fill="#ff6f9f" opacity=".6"><circle cx="16.500" cy="43.500" r="3.600"/><circle cx="47.500" cy="43.500" r="3.600"/></g>';
+  return (gen ? `<path d="M36 2 20 21h10l-4 12 18-20H33z" fill="${s}" stroke="${s}" stroke-width="2" stroke-linejoin="round"/><rect x="8" y="19" width="48" height="38" rx="17" fill="${c}"/>`
+    : `<path d="M14 22l4-11 8 7 6-11 6 11 8-7 4 11z" fill="${s}" stroke="${s}" stroke-width="3" stroke-linejoin="round"/><path d="M32 15c15 0 24 9 24 22S46 57 32 57 8 50 8 37s9-22 24-22z" fill="${c}"/>`) + ck + eyes(m); };
+const ring = (p, ms, gen, label = gen ? '燃料の残り' : '残り時間の割合') => { const C = 2 * Math.PI * 43, on = p > 0 ? Math.max(p, .02) * C : 0;
+  return `<svg class="ring" viewBox="0 0 100 100" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100"><circle class="tr" cx="50" cy="50" r="43"/>${on ? `<circle class="ar" cx="50" cy="50" r="43" stroke-dasharray="${on.toFixed(1)} ${(C + 1).toFixed(1)}" transform="rotate(-90 50 50)"/>` : ''}<svg x="17.500" y="15" width="65" height="65" viewBox="0 0 64 64">${face(moodOf(ms, gen), gen)}</svg></svg>`; };
 const TYPE = {build:'建築物', dino:'恐竜・ペット', other:'その他'};
 const KIND = {update:'更新', manual:'手動修正', undo:'取り消し', fuel:'燃料'};
 // 燃料：1個あたりの秒数（ガソリンは ARK Wiki、エレメント系はユーザーが確かめた値）
@@ -312,9 +326,8 @@ function renderTimers() {
     const ms = t.expiresAt - t0, L = level(ms);
     return `<article class="card${sel.has(t.id) ? ' sel' : ''}" style="--c:${L.c}">
       <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge">${L.t}</span></div>
-      <div class="remain num">${remHTML(ms)}</div>
-      ${gauge(pctOf(ms, t.durMin * MIN))}
-      <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>最終更新 ${esc(t.by)}（記録 ${fmtDate(t.appAt)}）</span></div>
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="remain num">${remHTML(ms)}</div>
+      <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>最終更新 ${esc(t.by)}（記録 ${fmtDate(t.appAt)}）</span></div></div></div>
       <div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}>選ぶ</label><button data-man="${esc(t.id)}">残り時間を入力</button><button class="pri" data-up="${esc(t.id)}">更新</button></div>
     </article>`;
   }).join('') : `<div class="empty">タイマーがありません。「拠点ごと」の表示から拠点を登録してください。</div>`;
@@ -329,9 +342,8 @@ function genCard(g, t0, showWhere) {
   const cnt = fuelText(g);
   return `<article class="card" style="--c:${hasFuel(g) ? L.c : 'var(--dead)'}">
     <div class="chead">${ICON.power}<div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge">${L.t}</span>` : ''}</div>
-    ${hasFuel(g) ? `<div class="remain num">${remHTML(ms, '燃料切れ')}</div>
-    ${gauge(pctOf(ms, fuelSec(g.counts) * 1000), '燃料の残り')}
-    <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・最終記録 ${esc(g.by)}（${fmtDate(g.appAt)}）</span></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
+    ${hasFuel(g) ? `<div class="rbox">${ring(pctOf(ms, fuelSec(g.counts) * 1000), ms, true)}<div><div class="remain num">${remHTML(ms, '燃料切れ')}</div>
+    <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・最終記録 ${esc(g.by)}（${fmtDate(g.appAt)}）</span></div></div></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
     <div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div>
   </article>`;
 }
@@ -536,7 +548,7 @@ function renderBases() {
       const bs = bases.filter(b => b.map === m), cs = charsOn(m), w = Math.min(...bs.map(b => worstOf(b.id)), Infinity);
       return `<button class="mapcard" data-map="${esc(m)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>${esc(m)}</b>${cs.length ? '<span class="cmark">★ キャラ</span>' : ''}<span class="arrow">›</span></span>
         <span class="small">${bs.length ? `拠点 ${bs.length}か所・${w === Infinity ? 'タイマーなし' : 'いちばん近い期限'}` : '拠点なし'}</span>
-        ${w === Infinity ? '' : `<span class="rem num">${remHTML(w - t0)}</span>${gauge(worstPct(bs, w, t0))}`}
+        ${w === Infinity ? '' : `<span class="rbox">${ring(worstPct(bs, w, t0), w - t0)}<span class="rem num">${remHTML(w - t0)}</span></span>`}
         ${cs.length ? `<span class="chere">いるキャラ：${cs.map(c => esc(c.name)).join('、')}</span>` : ''}</button>`;
     }).join('') : `<div class="empty">拠点がまだありません。${canAdd() ? '「＋ 拠点を登録」から、建材・ペット・発電機までまとめて登録できます。' : ''}</div>`;
     return;
@@ -554,14 +566,12 @@ function baseCard(b, t0) {
   const tRows = ts.map(t => {
     const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
     return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>
-      <div class="rem num">${remHTML(ms)}</div>${gauge(pctOf(ms, t.durMin * MIN))}
-      <div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div>`;
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
     return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>${ICON.power}${esc(g.name)}</b>${f ? `<span class="badge">${L.t}</span>` : ''}</div>
-      ${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>${gauge(pctOf(ms, fuelSec(g.counts) * 1000), '燃料の残り')}` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}
-      <div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div>`;
+      <div class="rbox">${ring(f ? pctOf(ms, fuelSec(g.counts) * 1000) : 0, f ? ms : 0, true)}<div>${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}<div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div></div></div>`;
   }).join('');
   const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(millis(b.petsFedAt))}）` : '<span style="color:#ffa3b8">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
   return `<div class="panel" style="border-color:${edgeOf(worstOf(b.id), t0)}">
@@ -765,13 +775,18 @@ function renderHome() {
   const t0 = now(), near = e => e.filter(x => x > t0 && x - t0 < 24 * H).length, dead = e => e.filter(x => x <= t0).length;
   const list = sortedTeams(), sum = f => list.reduce((s, t) => s + (spaces[t.id] ? f(spaces[t.id]) : 0), 0);
   const tn = sum(s => near(s.exp)), td = sum(s => dead(s.exp));
-  const cnt = (n, d) => (n ? `　<span style="color:var(--bad)">24時間以内 ${n}件</span>` : '') + (d ? `　<span style="color:var(--sub)">期限切れ ${d}件</span>` : '');
+  const cnt = (n, d) => (n ? `　<span style="color:var(--bad);white-space:nowrap">24時間以内 ${n}件</span>` : '') + (d ? `　<span style="color:var(--sub);white-space:nowrap">期限切れ ${d}件</span>` : '');
   $('#homeBases').innerHTML = `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${sum(s => s.bases)}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>
     ${list.map(t => { const s = spaces[t.id]; return `<button class="line" data-space="${esc(t.id)}"><span>${esc(t.personal ? '個人' : `チーム「${t.name}」`)}　${s ? `${s.bases}件${cnt(near(s.exp), dead(s.exp))}` : '読み込み中…'}</span><span class="arrow">›</span></button>`; }).join('')}`;
+  const cur = list.find(t => t.id === tid);   // 枠を押したときに開くところ（いま使っている管理）
+  $('#openBases').textContent = list.length > 1 && cur ? `${cur.personal ? '個人' : `「${cur.name}」`}の拠点を開く ›` : '拠点一覧を開く ›';
   $('#homeChars').innerHTML = chars.length ? `<p style="margin:0 0 4px"><b>キャラ ${chars.length}人</b></p>${chars.slice().sort((a, b) => a.uploaded - b.uploaded || mapOrder(a.map) - mapOrder(b.map)).slice(0, 6).map(c => `<div>・${esc(c.name)}：${c.uploaded ? 'アップロード中' : esc(c.map)}</div>`).join('')}${chars.length > 6 ? `<div class="small">ほか ${chars.length - 6}人</div>` : ''}` : '<p class="small">キャラはまだ登録されていません。</p>';
 }
 $('#homeBases').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (!b) return; openMap = null; listMode = 'base'; if (b.dataset.space !== tid) openTeam(b.dataset.space); setView('bases'); });
-$('#openChars').addEventListener('click', () => { openChar = null; setView('chars'); });
+// 枠のどこを押しても開く。中の行（個人・チームごと）は、押したものを開く
+$('#tapBases').addEventListener('click', e => { if (e.target.closest('[data-space]') || !tid) return; openMap = null; listMode = 'base'; setView('bases'); });
+$('#tapChars').addEventListener('click', () => { openChar = null; setView('chars'); });
+document.addEventListener('touchstart', () => {}, { passive: true });   // iPhoneで、押している間の色を出すために必要
 
 /* ---------- キャラクター（完全に個人のもの：いつも「個人の管理」に入れる） ---------- */
 let chars = [], openChar = null, charUnsub = null;

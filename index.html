@@ -76,9 +76,12 @@ main{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) calc(90px + env(s
 .remain small,.rem small{font-size:max(13px,calc(var(--s)*.34));margin-right:6px;font-weight:800}
 .remain .over,.rem .over{font-size:calc(var(--s)*.62);line-height:1.3}
 /* ゲージ：16ますのうち、残っている分だけ光る */
-.gauge{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px;height:20px;padding:0 4px;margin:4px 0}
-.gauge i{border-radius:4px;transform:skewX(-18deg);background:#c7b2ff2b}
-.gauge i.on{background:var(--c);box-shadow:0 0 10px -1px var(--c)}.gauge i.half{opacity:.55}
+/* 輪っかと顔 */
+.rbox{display:flex;align-items:center;gap:14px;margin:6px 0 2px}.rbox>div{flex:1;min-width:0}
+.ring{flex:none;width:104px;height:104px;overflow:visible}
+.ring circle.tr,.ring circle.ar{fill:none;stroke-width:9}.ring .tr{stroke:#c7b2ff24}.ring .ar{stroke:var(--c);stroke-linecap:round;filter:drop-shadow(0 0 4px var(--c))}
+.rbox .rem,.rbox .remain{--s:40px}.mapcard .ring{width:84px;height:84px}
+.rbox .acts{margin-top:6px;gap:8px}.rbox .acts .when{flex:1 1 100%}.rbox .acts button{flex:1 1 auto}
 .when{font-size:13px;line-height:1.45;color:var(--sub);flex:1 1 150px}.when.wide{flex-basis:100%}.when b{font-size:17px;color:var(--ink)}
 .meta{font-size:13px;color:var(--sub);display:grid;gap:2px}
 .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -138,6 +141,14 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 .chere{color:var(--warn)}
 .mapname{font-size:30px;line-height:1.2;color:var(--acc);margin:0 0 10px}.mapname small{font-size:15px;color:var(--sub);margin-left:6px}
 .count b{font-size:32px;line-height:1.2;margin:0 3px}.count.sm b{font-size:26px}
+/* マイページの枠：どこを押しても開く。押している間は光らせる */
+.tap{cursor:pointer;border-width:2px;transition:transform .12s,background .12s;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.tap h2{display:flex;justify-content:space-between;align-items:center}
+.go{flex:none;width:34px;height:34px;border-radius:50%;background:currentColor;display:grid;place-items:center}
+.go::after{content:"";width:9px;height:9px;border:solid #3a0f2c;border-width:3px 3px 0 0;transform:translateX(-2px) rotate(45deg)}
+.tap:active{background:#40284f;transform:scale(.98)}.tap:has(.line:active){background:var(--panel);transform:none}
+.tap .full{margin:10px 0 0;min-height:50px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line{border:1px solid var(--line)}.line:active{background:#40284f}
 .line{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;background:#1b1533;margin:6px 0;padding:8px 12px}
 .step{display:flex;gap:8px;align-items:center;margin:4px 0 8px}.step>button{font-size:22px;width:56px;flex:none;padding:0}
 .step label{display:flex;gap:6px;align-items:center;flex:1}.step input{text-align:center}
@@ -210,8 +221,8 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 
 <main>
 <section id="v-home">
-  <div class="panel" style="border-color:var(--acc)"><h2 style="color:var(--acc)">拠点管理</h2><div id="homeBases"></div><p class="small" style="margin:8px 0 0">押すと、その拠点の一覧が開きます。</p></div>
-  <div class="panel" style="border-color:var(--warn)"><h2 style="color:var(--warn)">キャラクター管理</h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ管理を開く ›</button></div>
+  <div class="panel tap" id="tapBases" style="border-color:var(--acc)"><h2 style="color:var(--acc)">拠点管理<span class="go" aria-hidden="true"></span></h2><div id="homeBases"></div><button class="pri full" id="openBases">拠点一覧を開く ›</button></div>
+  <div class="panel tap" id="tapChars" style="border-color:var(--warn)"><h2 style="color:var(--warn)">キャラクター管理<span class="go" aria-hidden="true"></span></h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ管理を開く ›</button></div>
 </section>
 
 <section id="v-chars" hidden><div id="charView"></div></section>
@@ -301,6 +312,6 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box" tabindex="-1"></div></div>
 <noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
-<script type="module" src="app.js?v=20261225a"></script>
+<script type="module" src="app.js?v=20261225c"></script>
 </body>
 </html>
