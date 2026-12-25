@@ -237,7 +237,7 @@ function stopListening() { unsubs.forEach(u => u()); unsubs = []; }
 function openTeam(teamId) {
   stopListening(); sel.clear(); editing.clear(); basesReady = false;
   tid = teamId;
-  team = null; me = null; members = []; bases = []; timers = []; gens = [];
+  team = null; me = null; members = []; bases = []; timers = []; gens = []; raw.timers = []; raw.gens = []; saves.clear(); renderSaves();
   $('#loading').hidden = true; $('#gate').hidden = true; $('#appView').hidden = false;
   const synced = s => { if (!s.metadata.fromCache) { lastSync = Date.now(); renderSync(); } };
   const fail = err => {
@@ -247,8 +247,8 @@ function openTeam(teamId) {
   unsubs.push(onSnapshot(T(), { includeMetadataChanges: true }, s => { team = s.data(); synced(s); render(); }, fail));
   unsubs.push(onSnapshot(C('members'), s => { members = s.docs.map(d => ({ id: d.id, ...d.data() })); me = members.find(m => m.id === uid) || null; render(); }, fail));
   unsubs.push(onSnapshot(C('bases'), s => { bases = s.docs.map(d => ({ id: d.id, ...d.data() })); basesReady = true; render(); }, fail));
-  unsubs.push(onSnapshot(C('timers'), { includeMetadataChanges: true }, s => { timers = s.docs.map(d => ({ id: d.id, ...d.data() })); synced(s); render(); }, fail));
-  unsubs.push(onSnapshot(C('gens'), s => { gens = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, fail));
+  unsubs.push(onSnapshot(C('timers'), { includeMetadataChanges: true }, s => { raw.timers = s.docs.map(d => ({ id: d.id, ...d.data() })); synced(s); settle(); }, fail));
+  unsubs.push(onSnapshot(C('gens'), s => { raw.gens = s.docs.map(d => ({ id: d.id, ...d.data() })); settle(); }, fail));
   showView(); render();
 }
 /* ---------- 画面切り替え ---------- */
@@ -272,7 +272,7 @@ function renderTimers() {
       <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge">${L.t}</span></div>
       <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="remain num">${remHTML(ms)}</div>
       <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>記録 ${fmtDate(t.appAt)}</span></div></div></div>
-      <div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}>選ぶ</label><button data-man="${esc(t.id)}">残り時間を入力</button><button class="pri" data-up="${esc(t.id)}">更新</button></div>
+      ${saveMark(t.id)}<div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}${dis(t.id)}>選ぶ</label><button data-man="${esc(t.id)}"${dis(t.id)}>残り時間を入力</button><button class="pri" data-up="${esc(t.id)}"${dis(t.id)}>更新</button></div>
     </article>`;
   }).join('') : `<div class="empty">タイマーがありません。「拠点ごと」の表示から拠点を登録してください。</div>`;
   $('#bulk').classList.toggle('on', sel.size > 0);
@@ -288,13 +288,13 @@ function genCard(g, t0, showWhere) {
     <div class="chead">${ICON.power}<div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge">${L.t}</span>` : ''}</div>
     ${hasFuel(g) ? `<div class="rbox">${ring(pctOf(ms, fuelSec(g.counts) * 1000), ms, true)}<div><div class="remain num">${remHTML(ms, '燃料切れ')}</div>
     <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・記録 ${fmtDate(g.appAt)}</span></div></div></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
-    <div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div>
+    ${saveMark(g.id)}<div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}"${dis(g.id)}>燃料を記録</button></div>
   </article>`;
 }
 // TEKジェネレーターは100枠。レッドエレメント（22時間）を100個ずつ満タンで約9167日なので、9999日で止める（Firestoreのルールは10000日）
 const MAX_FUEL_DAYS = 9999;
 function recordFuel(id) {
-  const g = genOf(id); if (!g) return; const seenRev = g.rev, main = g.fuel || 'gas';
+  const g = genOf(id); if (!g || busy(id)) return; const main = g.fuel || 'gas';
   const tek = genKind(g) === 'tek';   // 発電機はガソリン、TEKはエレメント系
   const fs = fuels().filter(f => f.k === 'custom' || (tek ? f.k !== 'gas' : f.k === 'gas')).sort((a, b) => (a.k === main ? 0 : 1) - (b.k === main ? 0 : 1));
   openModal(`<h2>燃料を記録</h2><p class="small" style="margin-top:0">${esc(g.name)}／${esc(where(baseOf(g.baseId)))}<br>ゲーム内で燃料を入れたあと、今入っている数を種類ごとに入れてください。</p>
@@ -308,26 +308,16 @@ function recordFuel(id) {
     const upd = () => { const s = fuelSec(counts()); box.querySelector('#fcalc').textContent = s > 0 ? `あと ${remTxt(s * 1000)}（${fmtDate(now() + s * 1000)} に燃料切れ）` : '燃料の数を入れてください'; };
     box.querySelectorAll('[data-fk]').forEach(i => i.addEventListener('input', upd)); upd();
     ok.addEventListener('change', () => go.disabled = !ok.checked || !online());
-    go.addEventListener('click', async () => {
+    go.addEventListener('click', () => {
       const c = counts(); if (fuelSec(c) <= 0) { er.textContent = '燃料の数を入れてください。'; return; }
       if (fuelSec(c) >= MAX_FUEL_DAYS * 86400) { er.textContent = '燃料が多すぎます（合計で9999日分まで）。数がまちがっていないか確かめてください。'; return; }
       if (!online()) { er.textContent = 'オフラインのため記録できません。'; return; }
-      if (go.dataset.busy) return; go.dataset.busy = 1; go.disabled = true; go.textContent = '送信中…';
-      try {
-        await runTransaction(db, async tx => {
-          const s = await tx.get(doc(db, 'teams', tid, 'gens', id)); const x = s.data();
-          if (!s.exists() || x.rev !== seenRev) throw { code: 'aborted' };
-          const t1 = now(), after = t1 + fuelSec(c) * 1000, hid = newId();
-          const cm = Object.fromEntries(Object.entries(c).filter(([, n]) => n > 0));
-          tx.set(doc(db, 'teams', tid, 'history', hid), { timerId: id, tcoll: 'gens', label: x.name + '（燃料）', base: where(baseOf(x.baseId)), kind: 'fuel',
-            before: x.expiresAt, after, by: me.nick, byUid: uid, at: serverTimestamp() });
-          tx.update(s.ref, { expiresAt: after, counts: cm, appAt: t1, by: me.nick, byUid: uid, last: hid, rev: x.rev + 1 });
-        });
-        closeModal(); render();
-      } catch (err) {
-        er.textContent = (err.code === 'aborted' ? '別の端末で先に記録しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（記録はされていません）';
-        go.textContent = '記録する'; delete go.dataset.busy; go.disabled = !ok.checked;
-      }
+      if (go.dataset.busy) return;
+      if (genOf(id)?.rev !== g.rev || busy(id)) { er.textContent = 'この間に燃料が変わりました。「やめる」を押して、画面を見てからもう一度操作してください。'; return; }
+      go.dataset.busy = 1; const t1 = now(), cm = Object.fromEntries(Object.entries(c).filter(([, n]) => n > 0));
+      closeModal();
+      saveNow([{ coll: 'gens', id, rev: g.rev, before: g.expiresAt, after: t1 + fuelSec(c) * 1000, data: { counts: cm, appAt: t1 },
+        hist: { tcoll: 'gens', label: g.name + '（燃料）', base: where(baseOf(g.baseId)), kind: 'fuel' } }]);
     });
   });
 }
@@ -340,10 +330,71 @@ $('#bulkGo').addEventListener('click', () => {
 });
 $('#fMap').addEventListener('change', renderBases);
 
+/* ---------- 保存（押したらすぐ画面を変え、裏でサーバーに保存する。保存できなければ元の時間に戻す） ---------- */
+// raw＝サーバーから届いたまま、timers/gens＝保存中の分を重ねた、画面に出すもの
+const raw = { timers: [], gens: [] }, saves = new Map();   // saves: id → { coll, data, hid, st: saving|slow|saved|done|fail, show, msg }
+const SLOW_MS = 6000, GIVEUP_MS = 20000, SAVED_MS = 5000;
+const busy = id => ['saving', 'slow'].includes(saves.get(id)?.st);
+const dis = id => busy(id) ? ' disabled' : '';
+const saveMark = id => { const st = saves.get(id)?.st, m = { saving: ['', '保存中…'], slow: ['wait', '保存に時間がかかっています…'], saved: ['ok', '✓ 保存しました'], fail: ['ng', '保存できませんでした（元の時間のままです）'] }[st]; return m ? `<div class="smark ${m[0]}">${m[1]}</div>` : ''; };
+function settle() {
+  for (const [id, p] of saves) {
+    const x = raw[p.coll].find(v => v.id === id);
+    if (!x) { if (!busy(id)) saves.delete(id); continue; }
+    if (x.last === p.hid && p.st !== 'saved' && p.st !== 'done') markSaved(id, p);   // 返事より先に、保存された内容が届いた
+    if (x.rev >= p.data.rev && p.st === 'done') saves.delete(id);
+  }
+  const over = c => raw[c].map(x => { const p = saves.get(x.id); return p?.show && x.rev < p.data.rev ? { ...x, ...p.data } : x; });
+  timers = over('timers'); gens = over('gens'); renderSaves(); render();
+}
+function markSaved(id, p) {
+  p.st = 'saved'; p.show = true;
+  setTimeout(() => { if (saves.get(id) === p) { p.st = 'done'; settle(); } }, SAVED_MS);
+}
+function renderSaves() {
+  const all = [...saves.values()], has = st => all.filter(p => p.st === st), f = has('fail'), el = $('#saveBar');
+  const [cls, txt] = f.length ? ['ng', f[0].msg] : has('slow').length ? ['wait', '保存に時間がかかっています。もう一度押さずに、このままお待ちください。']
+    : has('saving').length ? ['', '保存中…'] : has('saved').length ? ['ok', '✓ 保存しました'] : ['', ''];
+  el.hidden = !txt; el.className = cls; $('#saveTxt').textContent = txt; $('#saveClose').hidden = !f.length;
+}
+$('#saveClose').addEventListener('click', () => { for (const [id, p] of saves) if (p.st === 'fail') saves.delete(id); settle(); });
+// items: [{ coll, id, rev（押した時に見えていた版）, before, after, data（画面と書類に入れる中身）, hist }]
+// 版と前の時間が合わないと、Firestoreのルールが断る。だから先に読みに行かず、1往復で保存できる
+async function saveNow(items) {
+  const team0 = tid; let stop = false;
+  const ps = items.map(i => { const p = { coll: i.coll, hid: newId(), st: 'saving', show: true, data: { ...i.data, expiresAt: i.after, rev: i.rev + 1 } }; saves.set(i.id, p); return p; });
+  const live = () => tid === team0, mine = i => saves.get(items[i].id) === ps[i];
+  const ok = () => { ps.forEach((p, i) => { if (mine(i) && p.st !== 'saved' && p.st !== 'done') markSaved(items[i].id, p); }); if (live()) settle(); };
+  const fail = msg => { ps.forEach((p, i) => { if (mine(i)) Object.assign(p, { st: 'fail', show: false, msg }); }); if (live()) settle(); };
+  settle();
+  const slow = setTimeout(() => { ps.forEach(p => { if (p.st === 'saving') p.st = 'slow'; }); if (live()) settle(); }, SLOW_MS);
+  const sent = runTransaction(db, async tx => {
+    if (stop) throw { code: 'cancelled' };
+    items.forEach((i, n) => {
+      tx.set(doc(db, 'teams', team0, 'history', ps[n].hid), { timerId: i.id, ...i.hist, before: i.before, after: i.after, by: me.nick, byUid: uid, at: serverTimestamp() });
+      tx.update(doc(db, 'teams', team0, i.coll, i.id), { ...ps[n].data, by: me.nick, byUid: uid, last: ps[n].hid });
+    });
+  });
+  sent.catch(() => {});
+  let err = null;
+  try { await Promise.race([sent, wait(GIVEUP_MS).then(() => { throw { code: 'late' }; })]); } catch (e) { err = e; stop = true; }
+  clearTimeout(slow);
+  if (!err) { ok(); return; }
+  if (ps.every(p => p.st === 'saved' || p.st === 'done')) return;
+  // 返事だけが届かなかったこともあるので、サーバーの今の値を見てから決める（まとめて保存なので、1つ見ればわかる）
+  let now1 = null;
+  try { now1 = await Promise.race([getDocFromServer(doc(db, 'teams', team0, items[0].coll, items[0].id)), wait(8000).then(() => null)]); } catch (e) {}
+  if (now1?.exists() && now1.data().last === ps[0].hid) { ok(); return; }
+  fail(now1 && !now1.exists() ? '保存できませんでした。このタイマーは、別の端末で消されています。'
+    : now1 && now1.data().rev !== items[0].rev ? '保存できませんでした。別の端末で先に変えています。画面の時間を見てから、もう一度押してください。'
+    : now1 && err.code !== 'late' && !String(err.code).includes('unavailable') ? '保存できませんでした。元の時間に戻しました。もう一度押してください。'
+    : '保存できたか確かめられないので、元の時間に戻しました。電波のよい所で時間を見て、変わっていなければもう一度押してください。');
+  sent.then(ok, () => {});   // あきらめたあとで届いたとき
+}
+
 /* ---------- 更新（個別・一括・手動入力） ---------- */
 function confirmUpdate(ids, manual) {
-  const ts = ids.map(timerOf).filter(Boolean); if (!ts.length) return;
-  const seen = Object.fromEntries(ts.map(t => [t.id, t.rev]));   // 確認画面を開いた時点の版
+  const ts = ids.filter(i => !busy(i)).map(timerOf).filter(Boolean); if (!ts.length) return;   // ts は、確認画面を開いた時点の中身
   const b = baseOf(ts[0].baseId), t0 = now();
   const newExp = t => manual ? t0 + manual.ms : t0 + t.durMin * MIN;
   const rows = ts.map(t => `<li><b>${esc(t.label)}</b>：<span class="num">${remTxt(t.expiresAt - t0)}</span> → <span class="num" style="color:var(--acc)">${remTxt(newExp(t) - t0)}</span><br><span class="small">新しい消滅予定 ${fmtDate(newExp(t))}</span></li>`).join('');
@@ -356,28 +407,14 @@ function confirmUpdate(ids, manual) {
   box => {
     const ok = box.querySelector('#ok'), go = box.querySelector('#go'), er = box.querySelector('#mErr');
     ok.addEventListener('change', () => go.disabled = !ok.checked || !online());
-    go.addEventListener('click', async () => {
+    go.addEventListener('click', () => {
       if (go.dataset.busy) return;
       if (!online()) { er.textContent = 'オフラインのため更新できません。'; return; }
-      go.dataset.busy = 1; go.disabled = true; go.textContent = '送信中…'; er.textContent = '';
-      try {
-        await runTransaction(db, async tx => {
-          const snaps = [];
-          for (const t of ts) snaps.push(await tx.get(doc(db, 'teams', tid, 'timers', t.id)));
-          snaps.forEach(s => { if (!s.exists() || s.data().rev !== seen[s.id]) throw { code: 'aborted' }; });
-          const t1 = now();
-          snaps.forEach(s => {
-            const x = s.data(), hid = newId(), after = manual ? t1 + manual.ms : t1 + x.durMin * MIN;
-            tx.set(doc(db, 'teams', tid, 'history', hid), { timerId: s.id, label: x.label, base: where(baseOf(x.baseId)),
-              kind: manual ? 'manual' : 'update', before: x.expiresAt, after, by: me.nick, byUid: uid, at: serverTimestamp() });
-            tx.update(s.ref, { expiresAt: after, gameAt: t1, appAt: t1, by: me.nick, byUid: uid, last: hid, rev: x.rev + 1 });
-          });
-        });
-        ids.forEach(i => sel.delete(i)); closeModal(); render();
-      } catch (err) {
-        er.textContent = (err.code === 'aborted' ? '別の端末で先に更新しました。画面の最新の値を見てからもう一度操作してください。' : errText(err)) + '（更新はされていません）';
-        go.textContent = '更新を確定'; delete go.dataset.busy; go.disabled = !ok.checked;
-      }
+      if (ts.some(t => timerOf(t.id)?.rev !== t.rev || busy(t.id))) { er.textContent = 'この間に時間が変わりました。「やめる」を押して、画面の時間を見てからもう一度操作してください。'; return; }
+      go.dataset.busy = 1; const t1 = now();
+      ids.forEach(i => sel.delete(i)); closeModal();
+      saveNow(ts.map(t => ({ coll: 'timers', id: t.id, rev: t.rev, before: t.expiresAt, after: manual ? t1 + manual.ms : t1 + t.durMin * MIN, data: { gameAt: t1, appAt: t1 },
+        hist: { label: t.label, base: where(baseOf(t.baseId)), kind: manual ? 'manual' : 'update' } })));
     });
   });
 }
@@ -532,13 +569,13 @@ function baseCard(b, t0) {
   const info = [b.patrol ? '巡回：' + b.patrol : '', b.memo || '', b.petsMemo ? 'ペットのメモ：' + b.petsMemo : ''].filter(Boolean);
   const tRows = ts.map(t => {
     const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
-    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>
-      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}${ed && t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}">建材変更</button>` : ''}</div></div></div></div>`;
+    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}${dis(t.id)}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>${saveMark(t.id)}
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}"${dis(t.id)}>削除</button>` : ''}${ed && t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}"${dis(t.id)}>建材変更</button>` : ''}</div></div></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
-    return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>${ICON.power}${esc(g.name)}</b>${f ? `<span class="badge">${L.t}</span>` : ''}</div>
-      <div class="rbox">${ring(f ? pctOf(ms, fuelSec(g.counts) * 1000) : 0, f ? ms : 0, true)}<div>${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}<div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div></div></div>`;
+    return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>${ICON.power}${esc(g.name)}</b>${f ? `<span class="badge">${L.t}</span>` : ''}</div>${saveMark(g.id)}
+      <div class="rbox">${ring(f ? pctOf(ms, fuelSec(g.counts) * 1000) : 0, f ? ms : 0, true)}<div>${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}<div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}"${dis(g.id)}>削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}"${dis(g.id)}>名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}"${dis(g.id)}>燃料を記録</button></div></div></div></div>`;
   }).join('');
   const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(millis(b.petsFedAt))}）` : '<span style="color:#ffa3b8">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
   return `<div class="panel" style="border-color:${edgeOf(worstOf(b.id), t0)}">
@@ -567,7 +604,7 @@ $('#baseList').addEventListener('click', e => {
   if (d.sort === 'bases') sortForm('bases', `bases:${tid}:${openMap}`, bases.filter(b => b.map === openMap));
   if (d.pc) { const b = baseOf(d.pc); if (b) savePatrol(b, { [`patrolDone.p${d.n}`]: !b.patrolDone?.['p' + d.n] }); }
   if (d.pr) { const b = baseOf(d.pr); if (b) resetPatrol(b); }
-  if (d.all) { const ts = baseTimers(d.all), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
+  if (d.all) { const ts = baseTimers(d.all).filter(t => !busy(t.id)), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
   if (d.upsel) {
     const ids = baseTimers(d.upsel).filter(t => sel.has(t.id)).map(t => t.id);
     if (ids.length > 8) info('まとめて更新できません', '一度にまとめて更新できるのは8件までです。チェックを減らしてください。'); else confirmUpdate(ids);
@@ -828,12 +865,13 @@ function renderChars() {
   const c = chars.find(x => x.id === openChar);
   if (!c) {
     const list = sorted('chars', 'chars', chars);
-    const row = x => `<button class="crow" data-char="${esc(x.id)}"><span class="cn"><b>${esc(x.name)}</b><span class="small">${!x.uploaded && x.server ? `サーバー ${esc(x.server)}　` : ''}Lv上限 <span class="num">${levelCap(x.bosses)}</span></span></span><span class="arrow">›</span></button>`;
-    const card = (t, cs, up) => `<div class="panel cmap${up ? ' up' : ''}"><div class="mt"><b>${esc(t)}</b><span class="small"><span class="num">${cs.length}</span>人</span></div>${cs.map(row).join('')}</div>`;
-    // 並びは拠点のマップ一覧と同じ。マップにいないキャラは最後にまとめる
-    const ms = sorted('maps', 'maps:' + tid, [...new Set(list.filter(c => !c.uploaded).map(c => c.map))]), ups = list.filter(c => c.uploaded);
+    const row = x => `<button class="crow" data-char="${esc(x.id)}"><span class="cn"><b>${esc(x.name)}</b><span class="small">Lv上限 <span class="num">${levelCap(x.bosses)}</span></span></span><span class="arrow">›</span></button>`;
+    const card = (t, cs, none, empty = 'トライブに入っているキャラはいません') => `<div class="panel cmap${none ? ' up' : ''}"><div class="mt"><b>${esc(t)}</b><span class="small"><span class="num">${cs.length}</span>人</span></div>${cs.length ? cs.map(row).join('') : `<div class="small">${empty}</div>`}</div>`;
+    // 出すのは拠点を登録したマップだけ。並びは拠点のマップ一覧と同じ
+    const inTribe = (c, m) => c.maps[m] > 0, ms = sorted('maps', 'maps:' + tid, [...new Set(bases.map(b => b.map))]);
+    const ups = list.filter(c => c.uploaded), rest = list.filter(c => !ms.some(m => inTribe(c, m)));   // どのマップの枠にも出ないキャラは、最後にまとめる
     $('#charView').innerHTML = `<button class="pri full" data-new style="margin-bottom:10px">＋ キャラを登録</button>
-      ${sortBtn('chars', chars.length)}${chars.length ? ms.map(m => card(m || 'マップ未設定', list.filter(c => !c.uploaded && c.map === m))).join('') + (ups.length ? card('アップロード中（マップにいない）', ups, true) : '') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
+      ${sortBtn('chars', chars.length)}${chars.length ? `<p class="small">${ms.length ? '拠点を登録したマップごとに、トライブに入っているキャラが出ます。' : basesReady ? '拠点を登録すると、そのマップごとに、トライブに入っているキャラが出ます。' : ''}</p>` + ms.map(m => card(m, list.filter(c => inTribe(c, m)))).join('') + card('アップロード中のキャラ', ups, true, 'なし') + (rest.length ? card(ms.length ? '上のマップのトライブに入っていないキャラ' : 'キャラ', rest, true) : '') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
     return;
   }
   const tribe = MAPS.filter(m => c.maps[m] > 0), ex = CAP_EXTRAS.filter(([k]) => c.bosses[k] > 0).map(e => e[1]), byMap = {};
