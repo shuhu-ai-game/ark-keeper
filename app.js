@@ -1,54 +1,4 @@
-// ARK Keeper 共有版（第2段階）
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-import { signInAnonymously, onAuthStateChanged, initializeAuth, inMemoryPersistence, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, updateCurrentUser, GoogleAuthProvider, linkWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
-import {
-  getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc as rawSet,
-  writeBatch as rawBatch, runTransaction as rawTx, onSnapshot, serverTimestamp, increment
-} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
-
-const CONFIG = {
-  apiKey: "AIzaSyDw7fjXbEq1hKuAlc108R15QltVEOxW-Oc",
-  authDomain: "ark-keeper.firebaseapp.com",
-  projectId: "ark-keeper",
-  storageBucket: "ark-keeper.firebasestorage.app",
-  messagingSenderId: "903040536540",
-  appId: "1:903040536540:web:53c663516da98332208919"
-};
-const app = initializeApp(CONFIG);
-// iPhoneやスマホのブラウザでは、Firebaseが「ログインの小窓」の準備（外部の部品の読みこみ）を終えるまで起動が止まり、1分近く待つことがある。
-// 先に画面を出し、準備はあとで warmPopup がする。保存場所は getAuth と同じなので、今のログインはそのまま続く。（Firebaseの版を上げるときは、ここを確かめること）
-let popupBox = null;
-class LatePopup extends browserPopupRedirectResolver {
-  constructor() { super(); popupBox = this; }
-  get _shouldInitProactively() { return false; }
-}
-const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence], popupRedirectResolver: LatePopup });
-const db = getFirestore(app);
-
-/* ---------- 書きこみ（スマホアプリと同じ決まり） ---------- */
-// チームの書類を変えたら、その書類に updatedAt を入れ、チームの「版」(ver) を1つ進める。
-// スマホアプリは版が変わったときだけ読みに行くので、これがないとアプリ側に変更が出ない。
-const TEAM_COLL = /^teams\/([^/]+)\/(members|bases|timers|gens|todos|chars)\/[^/]+$/;
-function tracked(w, d = db) {
-  const vers = {}, teamWritten = new Set();
-  const note = (ref, del) => {
-    const p = ref.path.split('/'), m = TEAM_COLL.exec(ref.path);
-    if (p[0] === 'teams' && p.length === 2) teamWritten.add(p[1]);
-    if (m) (vers[m[1]] ||= {})[`ver.${del ? 'del_' : ''}${m[2]}`] = increment(1);
-    return !!m;
-  };
-  return {
-    get: ref => w.get(ref),
-    set(ref, data) { w.set(ref, note(ref) ? { ...data, updatedAt: serverTimestamp() } : data); },
-    update(ref, data) { w.update(ref, note(ref) ? { ...data, updatedAt: serverTimestamp() } : data); },
-    delete(ref) { note(ref, true); w.delete(ref); },
-    finish() { for (const t in vers) if (!teamWritten.has(t)) w.update(doc(d, 'teams', t), vers[t]); }
-  };
-}
-const writeBatch = (d = db) => { const b = rawBatch(d), t = tracked(b, d); t.commit = () => { t.finish(); return b.commit(); }; return t; };
-const runTransaction = (_, fn) => rawTx(db, async tx => { const t = tracked(tx); await fn(t); t.finish(); });
-const one = (op, ...a) => { const b = writeBatch(); b[op](...a); return b.commit(); };
-const setDoc = (ref, data) => one('set', ref, data), updateDoc = (ref, data) => one('update', ref, data), deleteDoc = ref => one('delete', ref);
+// ARK Keeper：記録は、使っている端末の中だけに保存する（ログインも同期もない）
 
 /* ---------- 定数・小道具 ---------- */
 const MAPS = ['The Island','Scorched Earth','The Center','Aberration','Extinction','Ragnarok','Valguero','Astraeos','Lost Colony','Genesis Part 1','Dragontopia','その他'];
@@ -102,33 +52,69 @@ const TYPE = {build:'建築物', dino:'恐竜・ペット', other:'その他'};
 const DEF_FUELS = [{k:'gas',label:'ガソリン',sec:3600},{k:'element',label:'エレメント',sec:18*3600},{k:'shard',label:'エレメントシャード',sec:648},{k:'red',label:'レッドエレメント',sec:22*3600},{k:'custom',label:'カスタム',sec:3600}];
 const secText = s => s >= 3600 && s % 3600 === 0 ? `${s / 3600}時間` : s >= 60 ? `${Math.floor(s / 60)}分${s % 60 ? (s % 60) + '秒' : ''}` : `${s}秒`;
 const genLevel = ms => ms <= 0 ? {c:'var(--dead)',t:'■ 停止'} : ms < 6*H ? {c:'var(--crit)',t:'‼ もうすぐ切れる',crit:1} : ms < 24*H ? {c:'var(--bad)',t:'! 残りわずか'} : {c:'var(--ok)',t:'⚡︎ 稼働中'};
-const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const newCode = () => { const a = new Uint32Array(8); crypto.getRandomValues(a); return [...a].map(n => CODE_CHARS[n % CODE_CHARS.length]).join(''); };
-const newId = () => doc(collection(db, '_')).id;
-const online = () => navigator.onLine !== false;
-const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+const newId = () => { const c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', a = new Uint32Array(20); crypto.getRandomValues(a); return [...a].map(n => c[n % c.length]).join(''); };
+const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); return true; } catch(e){ return false; } }, del(k){ try { localStorage.removeItem(k); } catch(e){} } };
+
+/* ---------- 記録（この端末の中だけに保存する） ---------- */
+// KEY＝いまの記録、KEY_DAY＝その日の最初に書きかえる前の写し（こわれたとき用）、KEY_PREV＝控えから戻す前の写し（取り消し用）
+const KEY = 'ark.data', KEY_DAY = 'ark.data.day', KEY_PREV = 'ark.data.prev', COLLS = ['bases', 'timers', 'gens', 'chars'];
+const emptyData = () => ({ v: 1, order: {}, bases: [], timers: [], gens: [], chars: [] });
+const num = (v, d = 0) => { v = v && typeof v === 'object' ? (v.toMillis ? v.toMillis() : v.seconds * 1000 + Math.round((v.nanoseconds || 0) / 1e6)) : v; v = Number(v); return Number.isFinite(v) ? v : d; };
+const str = (v, n = 200) => v == null ? '' : String(v).slice(0, n);
+const nums = (o, ok = () => true) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => ok(k) && num(v) > 0).map(([k, v]) => [str(k, 80), num(v)]));
+// 前の版のデータや控えの中身を、決まった形にそろえる。読めないものが1つでもあれば止める（だまって捨てない）
+const bad = m => { throw { code: 'bad-data', message: m }; };
+const SHAPE = {
+  bases: x => ({ map: str(x.map, 40) || 'その他', server: str(x.server, 10), name: str(x.name), memo: str(x.memo), patrol: str(x.patrol, 500), patrolCount: num(x.patrolCount), patrolAt: num(x.patrolAt),
+    patrolDone: Object.fromEntries(Object.entries(x.patrolDone || {}).filter(([k, v]) => /^p\d+$/.test(k) && v === true)), petsOut: !!x.petsOut, petsFed: !!x.petsFed, petsAt: num(x.petsAt), petsFedAt: num(x.petsFedAt), petsMemo: str(x.petsMemo) }),
+  timers: x => ({ baseId: str(x.baseId, 60), label: str(x.label, 60), type: ['build', 'dino', 'other'].includes(x.type) ? x.type : 'other', durMin: num(x.durMin) || bad('timers.durMin'), expiresAt: num(x.expiresAt) || bad('timers.expiresAt'), appAt: num(x.appAt) }),
+  gens: x => ({ baseId: str(x.baseId, 60), name: str(x.name, 60) || '発電機', kind: x.kind === 'tek' || x.kind === 'gen' ? x.kind : (x.fuel || 'gas') === 'gas' ? 'gen' : 'tek', fuel: str(x.fuel, 20) || 'gas', counts: nums(x.counts), expiresAt: num(x.expiresAt) || bad('gens.expiresAt'), appAt: num(x.appAt) }),
+  chars: x => { const b = nums(x.bosses), old = 'The Island|オーバーシア'; if (old in b) { b['The Island|監督者'] = b[old]; delete b[old]; }
+    return { name: str(x.name, 60), uploaded: !!x.uploaded, map: str(x.map, 40), server: str(x.server, 10), maps: nums(x.maps), bosses: b, at: num(x.at) || num(x.updatedAt) || now() }; }
+};
+function clean(d) {
+  if (!d || typeof d !== 'object' || !COLLS.some(c => Array.isArray(d[c]))) bad('形がちがいます');
+  const out = emptyData();
+  for (const c of COLLS) {
+    const seen = new Set();
+    for (const x of d[c] || []) { const id = str(x?.id, 60); if (!id || seen.has(id)) bad(c + ' の番号'); seen.add(id); out[c].push({ id, ...SHAPE[c](x) }); }
+  }
+  for (const [k, o] of Object.entries(d.order || {})) if (o && typeof o === 'object') out.order[str(k, 80)] = { m: str(o.m, 10), ids: (Array.isArray(o.ids) ? o.ids : []).map(x => str(x, 60)), at: num(o.at) };
+  return out;
+}
+const parse = s => { try { return s ? clean(JSON.parse(s)) : null; } catch (e) { return null; } };
+let data = null, savedText = null;   // data＝いまの記録（読みこめるまで null）、savedText＝最後に読み書きした文字
+function write(d) {
+  const s = JSON.stringify(d);
+  if (!store.set(KEY, s) || store.get(KEY) !== s) throw { code: 'store' };   // 書けたことを、読み返して確かめる
+  savedText = s; data = d; spread();
+}
+// 記録を書きかえる。端末に書けなければ、画面も元のまま
+function change(fn) {
+  const latest = store.get(KEY); if (latest !== savedText) { const l = parse(latest); if (l) { data = l; savedText = latest; } }   // 別のタブで変えていたら、その続きから
+  if (savedText && store.get('ark.data.dayAt') !== dayKey()) { if (store.set(KEY_DAY, savedText)) store.set('ark.data.dayAt', dayKey()); }
+  const d = structuredClone(data); fn(d); write(d);
+}
+const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+const put = (d, c, x) => { d[c].push(x); };
+const edit = (d, c, id, ch) => { const x = d[c].find(v => v.id === id); if (!x) throw { code: 'gone' }; Object.assign(x, ch); };
+const drop = (d, c, f) => { d[c] = d[c].filter(x => !f(x)); };
+function spread() {
+  ({ bases, timers, gens } = data); chars = data.chars.slice().sort((a, b) => byName(a.name, b.name));
+}
 
 /* ---------- 状態 ---------- */
-let uid = null, myTeams = [], tid = null, team = null, me = null;
-let members = [], bases = [], timers = [], gens = [];
-let offset = 0, lastSync = null, unsubs = [], view = 'home';
+let bases = [], timers = [], gens = [], chars = [], view = 'home';
 const sel = new Set();
-const now = () => Date.now() + offset;          // サーバー時刻に合わせた「今」
+const now = () => Date.now();
 const baseOf = id => bases.find(b => b.id === id);
 const timerOf = id => timers.find(t => t.id === id);
 const genOf = id => gens.find(g => g.id === id);
-const fuels = () => team?.fuels?.length ? team.fuels : DEF_FUELS;
+const fuels = () => DEF_FUELS;
 const fuelOf = k => fuels().find(f => f.k === k) || DEF_FUELS.find(f => f.k === k) || DEF_FUELS[0];
 const fuelSec = counts => Object.entries(counts || {}).reduce((s, [k, n]) => s + n * fuelOf(k).sec, 0);
 const where = b => b ? `${b.map}・サーバー${b.server}${b.name ? '・' + b.name : ''}` : '（拠点なし）';
-const presets = () => team?.presets?.length ? team.presets : DEF_PRESETS;
-const isAdmin = () => me?.role === 'admin';
-// 追加・削除ができるか（個人の管理では、いつもできる。Firestoreのルールと同じ決まり）
-const leaderId = () => team ? (team.leader || team.createdBy) : null;
-const isLeader = () => !!me && leaderId() === uid;
-const permAdd = () => team?.perms?.add || 'all', permDel = () => team?.perms?.del || 'admin';
-const allowed = lv => !!me && (lv === 'all' || (lv === 'admin' && (isAdmin() || isLeader())) || (lv === 'leader' && isLeader()));
-const canAdd = () => allowed(permAdd()), canDel = () => allowed(permDel());
+const presets = () => DEF_PRESETS;
 
 /* ---------- 画面の行き来（どの画面・入力欄からも、左上の「戻る」とブラウザの戻る操作で1つ前にもどれる） ---------- */
 // ブラウザの履歴に「今の画面」を1つずつ積む。端からのスワイプでも、アプリを抜けずに前の画面へもどる
@@ -170,87 +156,195 @@ function info(title, msg) { openModal(`<h2>${esc(title)}</h2><p>${esc(msg)}</p><
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 const errText = e => {
   const c = e?.code || '';
-  if (c.includes('permission')) return '保存できませんでした（別の端末で先に変更した可能性があります）。画面を確認してもう一度試してください。';
-  if (c.includes('unavailable') || !online()) return '通信できませんでした。電波のよい所でもう一度試してください。';
-  if (c.includes('aborted') || c.includes('failed-precondition')) return '別の端末と同時に操作したため止めました。画面を確認してもう一度試してください。';
+  if (c === 'store') return '端末に保存できませんでした。端末の空きが足りないか、ブラウザが保存を止めています。';
+  if (c === 'gone') return '別の画面で、もう消されています。いったん閉じて、画面を確かめてください。';
   return e?.message || '不明なエラーです。';
 };
 
-/* ---------- 起動・ログイン ---------- */
-let switching = false;   // アカウントの切りかえ中は、途中で読みこみ直さない
-onAuthStateChanged(auth, async user => {
-  if (switching) return;
-  if (!user) { try { await signInAnonymously(auth); } catch (e) { showGate(`ログインできませんでした：${errText(e)}`); } return; }
-  uid = user.uid;
-  // 時計合わせとチームの読みこみは同時に。時計が遅いときは待たずに進み、届いたら合わせる
-  await Promise.all([Promise.race([syncClock(), wait(5000)]), loadMyTeams()]);
-  for (let i = 0; i < 2 && !teamsLoaded; i++) { $('#loading').textContent = '読み込み中…（通信に時間がかかっています）'; await loadMyTeams(); }
-  if (teamsLoaded && !myTeams.some(t => t.personal)) await createPersonal();
-  if (!teamsLoaded) { showGate('通信できませんでした。電波のよい所で開き直してください。'); return; }
-  const mine = myTeams.find(t => t.personal);   // 使うのは「個人の管理」だけ
-  if (nav.state?.view) setPlace(nav.state); else nav.replaceState({ ...place(), d: 0 }, '');   // 読みこみ直しても、見ていた画面のまま
-  if (mine) { openTeam(mine.id); listenChars(); } else showGate('あなたのページを作れませんでした。電波のよい所で開き直してください。');
-  if (!googleOf(user)) warmPopup();
-});
-
-// 自分だけが見られる「個人の管理」を作る（招待コードは発行しない）
-async function createPersonal() {
-  try {
-    const teamId = newId(), b = writeBatch(db), nick = store.get('ak.nick') || 'わたし';
-    b.set(doc(db, 'teams', teamId), { name: '個人の管理', code: newCode(), personal: true, createdBy: uid, createdAt: serverTimestamp(), presets: DEF_PRESETS });
-    b.set(doc(db, 'teams', teamId, 'members', uid), { nick, role: 'admin', code: 'PERSONAL', joinedAt: serverTimestamp() });
-    b.set(doc(db, 'users', uid, 'teams', teamId), { name: '個人の管理', personal: true, joinedAt: serverTimestamp() });
-    await b.commit();
-    await loadMyTeams();
-  } catch (e) { /* 起動のところで案内を出す */ }
-}
-
-async function syncClock() {
-  try {
-    const t0 = Date.now();
-    await rawSet(doc(db, 'users', uid), { seen: serverTimestamp() }, { merge: true });
-    const s = await getDocFromServer(doc(db, 'users', uid));
-    loadOrders(s.data().order);
-    const server = s.data().seen.toMillis();
-    offset = server - Math.round((t0 + Date.now()) / 2);
-  } catch (e) { offset = 0; }
-}
-let teamsLoaded = false;
-const wait = ms => new Promise(r => setTimeout(r, ms));
-async function loadMyTeams() {
-  try {
-    const s = await getDocsFromServer(collection(db, 'users', uid, 'teams'));   // 通信できないときに「チームなし」とまちがえないよう、必ずサーバーから
-    myTeams = s.docs.map(d => ({ id: d.id, ...d.data() })); teamsLoaded = true;
-  } catch (e) { myTeams = []; teamsLoaded = false; }
-}
-
-/* ---------- 開けなかったときの画面 ---------- */
-function showGate(msg) {
-  stopListening(); tid = null; team = null; me = null;
-  $('#loading').hidden = true; $('#gate').hidden = false; $('#appView').hidden = true;
-  $('#gErr').textContent = msg || '';
-}
-$('#gReload').addEventListener('click', () => location.reload());
-
-/* ---------- 記録を開く（リアルタイム購読） ---------- */
-function stopListening() { unsubs.forEach(u => u()); unsubs = []; }
-function openTeam(teamId) {
-  stopListening(); sel.clear(); editing.clear(); basesReady = false;
-  tid = teamId;
-  team = null; me = null; members = []; bases = []; timers = []; gens = []; raw.timers = []; raw.gens = []; saves.clear(); renderSaves();
+/* ---------- 起動：端末の記録を開く。なければ、前の版（Firebase）の記録を一度だけ写す ---------- */
+function openData() {
   $('#loading').hidden = true; $('#gate').hidden = true; $('#appView').hidden = false;
-  const synced = s => { if (!s.metadata.fromCache) { lastSync = Date.now(); renderSync(); } };
-  const fail = err => {
-    if (err.code?.includes('permission')) showGate('データを読みこめませんでした。開き直してもだめなときは、設定のGoogleアカウントを確かめてください。');
-  };
-  const T = (...p) => doc(db, 'teams', teamId, ...p), C = (...p) => collection(db, 'teams', teamId, ...p);
-  unsubs.push(onSnapshot(T(), { includeMetadataChanges: true }, s => { team = s.data(); synced(s); render(); }, fail));
-  unsubs.push(onSnapshot(C('members'), s => { members = s.docs.map(d => ({ id: d.id, ...d.data() })); me = members.find(m => m.id === uid) || null; render(); }, fail));
-  unsubs.push(onSnapshot(C('bases'), s => { bases = s.docs.map(d => ({ id: d.id, ...d.data() })); basesReady = true; render(); }, fail));
-  unsubs.push(onSnapshot(C('timers'), { includeMetadataChanges: true }, s => { raw.timers = s.docs.map(d => ({ id: d.id, ...d.data() })); synced(s); settle(); }, fail));
-  unsubs.push(onSnapshot(C('gens'), s => { raw.gens = s.docs.map(d => ({ id: d.id, ...d.data() })); settle(); }, fail));
-  showView(); render();
+  if (nav.state?.view) setPlace(nav.state); else nav.replaceState({ ...place(), d: 0 }, '');   // 読みこみ直しても、見ていた画面のまま
+  showView(); render(); keepSafe();
 }
+async function boot() {
+  $('#gate').hidden = true; $('#loading').hidden = false; $('#loading').textContent = '読み込み中…';
+  const main = store.get(KEY), d = parse(main);
+  if (d) { data = d; savedText = main; spread(); openData(); return; }
+  const day = parse(store.get(KEY_DAY));
+  if (day) { try { write(day); openData(); info('記録を読みなおしました', 'いまの記録がこわれていたので、今日の最初の写しに戻しました。画面の時間を確かめてください。'); return; } catch (e) {} }
+  if (main) { showGate('この端末の記録を読めませんでした。控えがあれば、「控えから戻す」で元に戻せます。', { restore: true }); return; }
+  if (!store.set('ark.test', '1')) { showGate('このブラウザでは記録を保存できません。プライベートモード（シークレット）をやめて、開き直してください。'); return; }
+  store.del('ark.test');
+  $('#loading').textContent = '前のデータがないか確かめています…';
+  const used = await usedBefore();
+  let old = null;
+  try { old = await fromSession(); }
+  catch (e) {
+    if (e?.code === 'bad-data') { showGate(`前のデータの中に読めないものがあったので、写すのを止めました（${e.message}）。前のデータは消えていません。`); return; }
+    showGate('前のデータを、この端末に写しているところで止まりました。前のデータは消えていません。電波のよい所で「もう一度ためす」を押してください。'); return;
+  }
+  if (!old && used) { showGate('この端末で前に使っていた記録が、見つかりませんでした。Googleでログインして使っていた人は、「Googleの記録を読みこむ」を押してください。', { google: true, empty: true }); return; }
+  if (!old) { data = emptyData(); savedText = null; spread(); openData(); return; }   // はじめての人。何か登録したときに、初めて端末に書く
+  try { write(old); if (JSON.stringify(parse(store.get(KEY))) !== JSON.stringify(old)) throw 0; }
+  catch (e) { store.del(KEY); showGate('前のデータを、この端末に保存できませんでした。端末の空きを増やしてから「もう一度ためす」を押してください。前のデータは消えていません。'); return; }
+  openData();
+  if (COLLS.some(c => old[c].length)) info('データをこの端末に移しました', `${countText(old)}を、この端末の中に保存しました。これからは、ログインや通信がなくても使えます。ほかの端末とは同じ内容になりません。`);
+}
+const countText = d => `拠点${d.bases.length}か所・タイマー${d.timers.length}件・発電機${d.gens.length}台・キャラ${d.chars.length}人`;
+function showGate(msg, { restore, google, empty } = {}) {
+  $('#loading').hidden = true; $('#gate').hidden = false; $('#appView').hidden = true;
+  $('#gErr').textContent = msg; $('#gRestore').hidden = !restore; $('#gGoogle').hidden = !google; $('#gEmpty').hidden = !empty;
+}
+$('#gReload').addEventListener('click', () => partsFailed ? location.reload() : boot());
+$('#gRestore').addEventListener('click', () => restoreForm());
+$('#gGoogle').addEventListener('click', () => googleForm());
+$('#gEmpty').addEventListener('click', () => { data = emptyData(); savedText = null; spread(); openData(); });
+
+/* ---------- 前の版（Firebase）の記録を読む。読むだけで、書いたり消したりはしない ---------- */
+const FB = 'https://www.gstatic.com/firebasejs/13.5.0/firebase-', CONFIG = {
+  apiKey: "AIzaSyDw7fjXbEq1hKuAlc108R15QltVEOxW-Oc", authDomain: "ark-keeper.firebaseapp.com", projectId: "ark-keeper",
+  storageBucket: "ark-keeper.firebasestorage.app", messagingSenderId: "903040536540", appId: "1:903040536540:web:53c663516da98332208919" };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const limit = (p, ms = 25000) => Promise.race([p, wait(ms).then(() => { throw { code: 'late' }; })]);
+let partsFailed = false;   // 部品の読みこみに失敗すると、ページを開き直すまで失敗のままのブラウザがある
+const firebase = () => limit(Promise.all([import(FB + 'app.js'), import(FB + 'auth.js'), import(FB + 'firestore.js')]).then(([P, A, F]) => ({ P, A, F }))).catch(e => { partsFailed = true; throw e; });
+// この端末で前の版を使ったことがあるか（ログインの記録が見つからないときに、だまって空で始めないため）
+async function usedBefore() {
+  if (store.get('ak.order') != null) return true;
+  try { return (await limit(indexedDB.databases(), 3000)).some(d => d.name === 'firebaseLocalStorageDb'); } catch (e) { return false; }
+}
+// 前の版のログインが残っていれば、その人の記録を読む。ログインがなければ null
+async function fromSession() {
+  const { P, A, F } = await firebase(), app = P.initializeApp(CONFIG);   // 名前は付けない。前の版のログインは、名前なしの場所に残っている
+  const auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence, A.browserSessionPersistence] });
+  const user = await limit(new Promise(r => { const off = A.onAuthStateChanged(auth, u => { setTimeout(() => off()); r(u); }); }));
+  return user ? readCloud(F, F.getFirestore(app), user.uid) : null;
+}
+async function readCloud(F, db, uid) {
+  const list = async (...p) => (await limit(F.getDocsFromServer(F.collection(db, ...p)))).docs.map(d => ({ ...d.data(), id: d.id })), one = async (...p) => (await limit(F.getDocFromServer(F.doc(db, ...p)))).data();
+  const tid = (await list('users', uid, 'teams')).find(t => t.personal)?.id; if (!tid) return null;
+  const T = ['teams', tid], [me, bases, timers, gens, chars] = await Promise.all([one('users', uid), ...COLLS.map(c => list(...T, c))]);
+  const order = {}; for (const [k, o] of Object.entries(me?.order || {})) order[k.replace(':' + tid, '')] = o;   // 並び順の名前から、前の置き場所の番号をとる
+  return clean({ order, bases, timers, gens, chars: chars.filter(c => c.byUid === uid) });
+}
+// 前にGoogleでログインして使っていた人が、ログインの残っていない端末やホーム画面のアプリに、一度だけ読みこむ
+function googleForm() {
+  openModal(`<h2>前のGoogleの記録を読みこむ</h2><p>前の版で、Googleでログインして使っていた人のためのものです。一度だけログインして、記録をこの端末に写します。</p>
+    <p class="small" id="gMsg">準備しています…</p><p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go" disabled>Googleを開く</button></div>`,
+  async box => {
+    const go = box.querySelector('#go'), msg = box.querySelector('#gMsg'), err = box.querySelector('#mErr'); let fb, app, auth;
+    try {   // Safariは、押してから準備すると小窓を止めるので、先に準備を終えておく
+      fb = await firebase(); app = fb.P.initializeApp(CONFIG, 'google-' + Date.now()); let pop = null;
+      class Popup extends fb.A.browserPopupRedirectResolver { constructor() { super(); pop = this; } }
+      auth = fb.A.initializeAuth(app, { persistence: fb.A.inMemoryPersistence, popupRedirectResolver: Popup });
+      if (pop?._initialize) await limit(pop._initialize(auth));
+      msg.textContent = 'ボタンを押すと、Googleの画面が開きます。'; go.disabled = false;
+    } catch (e) { msg.textContent = ''; err.textContent = '準備できませんでした。電波のよい所で、もう一度開いてください。'; return; }
+    go.addEventListener('click', async () => {
+      if (go.disabled) return; go.disabled = true; err.textContent = '';
+      try {
+        const provider = new fb.A.GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+        const u = (await fb.A.signInWithPopup(auth, provider)).user; msg.textContent = '読みこんでいます…（画面を閉じないでください）';
+        const d = await readCloud(fb.F, fb.F.getFirestore(app), u.uid); fb.A.signOut(auth).catch(() => {});
+        if (!d || !COLLS.some(c => d[c].length)) { msg.textContent = ''; err.textContent = 'このGoogleアカウントには、記録がありませんでした。'; go.disabled = false; return; }
+        const n = addData(d); closeModal(); if ($('#appView').hidden) openData(); else render();
+        info('読みこみました', n ? `Googleの記録（${countText(d)}）のうち、この端末になかった${n}件を足しました。` : 'この端末に、もう同じ記録がありました。');
+      } catch (e) {
+        msg.textContent = ''; go.disabled = false; const c = e?.code || '';
+        if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return;
+        err.textContent = c === 'auth/popup-blocked' ? 'Googleの画面がブラウザに止められました。ポップアップを許可して、もう一度押してください。' : c === 'store' ? errText(e) : '読みこめませんでした。電波のよい所で、もう一度押してください。';
+      }
+    });
+  });
+}
+// いまの記録に、まだないものだけを足す
+function addData(d) {
+  let n = 0;
+  if (!data) data = emptyData();
+  change(x => {
+    if (!COLLS.some(c => x[c].length)) x.order = d.order;
+    for (const c of COLLS) for (const i of d[c]) if (!x[c].some(y => y.id === i.id)) { x[c].push(i); n++; }
+  });
+  return n;
+}
+
+/* ---------- 控え（機種変更や、記録が消えたときのため） ---------- */
+const backupText = () => JSON.stringify({ app: 'ark-keeper', exportedAt: new Date().toISOString(), ...data });
+const markBackup = () => { store.set('ark.backupAt', String(now())); renderKeep(); };
+async function saveBackup() {
+  const d = new Date(), name = `ark-keeper-hikae-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.txt`, f = new File([backupText()], name, { type: 'text/plain' });
+  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ files: [f] }); markBackup(); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); markBackup();
+}
+async function copyBackup(btn) {
+  const t = backupText();
+  try { await navigator.clipboard.writeText(t); const o = btn.textContent; btn.textContent = '✓ コピーしました'; setTimeout(() => { btn.textContent = o; }, 3000); markBackup(); }
+  catch (e) { openModal(`<h2>控えの文字</h2><p>下の文字をぜんぶ選んで、コピーしてください。</p><textarea rows="8" readonly id="bkT"></textarea>`, box => { const x = box.querySelector('#bkT'); x.value = t; x.select(); }); }
+}
+function restoreForm() {
+  openModal(`<h2>控えから戻す</h2><p>保存した控えのファイルを選ぶか、コピーした控えの文字を貼りつけてください。</p>
+    <label class="field">控えのファイル<input type="file" id="rf" accept=".txt,.json,text/plain,application/json"></label>
+    <label class="field">または、控えの文字<textarea rows="4" id="rt" placeholder="ここに貼りつける"></textarea></label>
+    <p id="rInfo"></p><p class="small">いまこの端末にある記録（${data ? countText(data) : '読めない記録'}）は消えて、控えの中身に<b>入れかわります</b>。足されるのではありません。</p><p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go" disabled>入れかえる</button></div>`,
+  box => {
+    const t = box.querySelector('#rt'), inf = box.querySelector('#rInfo'), err = box.querySelector('#mErr'), go = box.querySelector('#go'); let d = null;
+    const look = s => {
+      d = null; inf.textContent = err.textContent = ''; go.disabled = true; if (!s.trim()) return;
+      try { const j = JSON.parse(s.trim()); d = clean(j); const at = Date.parse(j.exportedAt); inf.textContent = `${at ? fmtDate(at) + ' の控え：' : ''}${countText(d)}。`; go.disabled = false; }
+      catch (e) { d = null; err.textContent = 'この控えは読めませんでした。ファイルや文字が、ぜんぶそろっているか確かめてください。'; }
+    };
+    t.addEventListener('input', () => look(t.value));
+    box.querySelector('#rf').addEventListener('change', async e => { const f = e.target.files[0]; if (f) { t.value = ''; look(await f.text()); } });
+    go.addEventListener('click', () => {
+      if (!d) return;
+      try { if (savedText && !store.set(KEY_PREV, savedText)) throw { code: 'store' }; write(d); } catch (e) { err.textContent = errText(e); return; }
+      sel.clear(); editing.clear(); closeModal(); if ($('#appView').hidden) openData(); else render();
+      info('控えから戻しました', `${countText(d)}になりました。` + (store.get(KEY_PREV) ? 'まちがえたときは、設定の「入れかえる前に戻す」で元に戻せます。' : ''));
+    });
+  });
+}
+function undoRestore() {
+  const p = parse(store.get(KEY_PREV)); if (!p) return;
+  openModal(`<h2>入れかえる前に戻す</h2><p>控えから戻す前の記録（${countText(p)}）に戻します。いまの記録は消えます。</p><p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">戻す</button></div>`,
+    box => box.querySelector('#go').addEventListener('click', () => { try { write(p); store.del(KEY_PREV); sel.clear(); closeModal(); render(); } catch (e) { box.querySelector('#mErr').textContent = errText(e); } }));
+}
+
+// 機種変更：前の端末で控えを保存 → 新しい端末で戻す
+function moveSteps() {
+  openModal(`<h2>機種変更のしかた</h2><p>iPhone・Android・パソコンの、どの組み合わせでも同じやり方です。</p>
+    <p><b>前の端末で</b></p><ol class="steps"><li>「控えを保存」を押して、控えのファイルを保存する</li><li>そのファイルを、LINEやメールで自分あてに送る</li></ol>
+    <p><b>新しい端末で</b></p><ol class="steps" start="3"><li>届いたファイルを、端末に保存する</li><li>ARK Keeper を開き、「設定」の「控えから戻す」を押して、そのファイルを選ぶ</li></ol>
+    <p class="small">「控えから戻す」を押すと、新しい端末の記録は、控えの中身に<b>入れかわります</b>（足されるのではありません）。押す前に、控えの中身が何件かを見て確かめられます。</p><div class="mbtn"><span></span><button data-close>閉じる</button></div>`);
+}
+
+/* ---------- 記録が消えやすい使い方のときの案内 ---------- */
+// iPhone・iPad と Mac の Safari は、7日間さわらないサイトの記録を消す。ホーム画面に追加したものは対象外で、記録の置き場所も Safari と別（webkit.org/tracking-prevention）
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isSafari = isIOS || (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Android/.test(navigator.userAgent));
+const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const risky = () => isSafari && !standalone();
+function keepSafe() { navigator.storage?.persist?.().catch(() => {}); }   // ほかのブラウザで、空きが足りないときに消されにくくする
+function homeSteps() {
+  openModal(`<h2>ホーム画面に追加する</h2><p>${isIOS ? 'iPhoneの決まりで、Safariで開いたままだと、7日間さわらないと記録が消えます。ホーム画面に追加すると、この決まりの対象から外れます。' : 'Safariの決まりで、7日間さわらないと記録が消えます。「Dockに追加」をすると、この決まりの対象から外れます。'}</p>
+    <p><b>追加したほうは、はじめは空です。</b>この順番で、いまの記録を持っていってください。</p>
+    <ol class="steps"><li>下の「控えをコピー」を押す<br><button id="hsCopy">控えをコピー</button></li><li>${isIOS ? 'Safariの共有ボタン（四角から上向きの矢印）を押して、「ホーム画面に追加」を選ぶ' : 'Safariのメニューの「ファイル」から「Dockに追加」を選ぶ'}</li><li>追加した「ARK Keeper」を開く</li><li>「設定」の「控えから戻す」を押して、控えの文字を貼りつける</li></ol>
+    <p class="small">そのあとは、追加したほうだけを使ってください。2つは同じ内容になりません。</p>`,
+  box => box.querySelector('#hsCopy').addEventListener('click', e => copyBackup(e.currentTarget)));
+}
+function renderKeep() {
+  const has = data && COLLS.some(c => data[c].length), at = num(store.get('ark.backupAt'));
+  document.querySelectorAll('.risk').forEach(x => { x.hidden = !risky(); });
+  $('#homeEmpty').hidden = has || !data; $('#bkInfo').textContent = at ? `最後に控えを保存した日：${fmtDate(at)}` : 'まだ控えを保存していません。'; $('#bkUndo').hidden = !store.get(KEY_PREV);
+  $('#bkSave').disabled = $('#bkCopy').disabled = !has;
+}
+document.querySelectorAll('.riskGo').forEach(b => b.addEventListener('click', homeSteps));
+$('#bkSave').addEventListener('click', saveBackup); $('#bkCopy').addEventListener('click', e => copyBackup(e.currentTarget));
+$('#bkMove').addEventListener('click', moveSteps); $('#bkBack').addEventListener('click', restoreForm); $('#heBack').addEventListener('click', restoreForm);
+$('#bkGoogle').addEventListener('click', googleForm); $('#heGoogle').addEventListener('click', googleForm); $('#bkUndo').addEventListener('click', undoRestore);
+addEventListener('storage', e => { if (e.key !== KEY || !data) return; const d = parse(e.newValue); if (d) { data = d; savedText = e.newValue; spread(); render(); } });   // 別のタブで変えたとき
 /* ---------- 画面切り替え ---------- */
 function showView() {
   document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-current', x.dataset.v === view));
@@ -272,7 +366,7 @@ function renderTimers() {
       <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge">${L.t}</span></div>
       <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="remain num">${remHTML(ms)}</div>
       <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>記録 ${fmtDate(t.appAt)}</span></div></div></div>
-      ${saveMark(t.id)}<div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}${dis(t.id)}>選ぶ</label><button data-man="${esc(t.id)}"${dis(t.id)}>残り時間を入力</button><button class="pri" data-up="${esc(t.id)}"${dis(t.id)}>更新</button></div>
+      ${saveMark(t.id)}<div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}>選ぶ</label><button data-man="${esc(t.id)}">残り時間を入力</button><button class="pri" data-up="${esc(t.id)}">更新</button></div>
     </article>`;
   }).join('') : `<div class="empty">タイマーがありません。「拠点ごと」の表示から拠点を登録してください。</div>`;
   $('#bulk').classList.toggle('on', sel.size > 0);
@@ -288,13 +382,13 @@ function genCard(g, t0, showWhere) {
     <div class="chead">${ICON.power}<div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge">${L.t}</span>` : ''}</div>
     ${hasFuel(g) ? `<div class="rbox">${ring(pctOf(ms, fuelSec(g.counts) * 1000), ms, true)}<div><div class="remain num">${remHTML(ms, '燃料切れ')}</div>
     <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・記録 ${fmtDate(g.appAt)}</span></div></div></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
-    ${saveMark(g.id)}<div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}"${dis(g.id)}>燃料を記録</button></div>
+    ${saveMark(g.id)}<div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div>
   </article>`;
 }
 // TEKジェネレーターは100枠。レッドエレメント（22時間）を100個ずつ満タンで約9167日なので、9999日で止める（Firestoreのルールは10000日）
 const MAX_FUEL_DAYS = 9999;
 function recordFuel(id) {
-  const g = genOf(id); if (!g || busy(id)) return; const main = g.fuel || 'gas';
+  const g = genOf(id); if (!g) return; const main = g.fuel || 'gas';
   const tek = genKind(g) === 'tek';   // 発電機はガソリン、TEKはエレメント系
   const fs = fuels().filter(f => f.k === 'custom' || (tek ? f.k !== 'gas' : f.k === 'gas')).sort((a, b) => (a.k === main ? 0 : 1) - (b.k === main ? 0 : 1));
   openModal(`<h2>燃料を記録</h2><p class="small" style="margin-top:0">${esc(g.name)}／${esc(where(baseOf(g.baseId)))}<br>ゲーム内で燃料を入れたあと、今入っている数を種類ごとに入れてください。</p>
@@ -307,17 +401,15 @@ function recordFuel(id) {
     const counts = () => Object.fromEntries([...box.querySelectorAll('[data-fk]')].map(i => [i.dataset.fk, Math.max(0, parseInt(i.value) || 0)]));
     const upd = () => { const s = fuelSec(counts()); box.querySelector('#fcalc').textContent = s > 0 ? `あと ${remTxt(s * 1000)}（${fmtDate(now() + s * 1000)} に燃料切れ）` : '燃料の数を入れてください'; };
     box.querySelectorAll('[data-fk]').forEach(i => i.addEventListener('input', upd)); upd();
-    ok.addEventListener('change', () => go.disabled = !ok.checked || !online());
+    ok.addEventListener('change', () => go.disabled = !ok.checked);
     go.addEventListener('click', () => {
       const c = counts(); if (fuelSec(c) <= 0) { er.textContent = '燃料の数を入れてください。'; return; }
       if (fuelSec(c) >= MAX_FUEL_DAYS * 86400) { er.textContent = '燃料が多すぎます（合計で9999日分まで）。数がまちがっていないか確かめてください。'; return; }
-      if (!online()) { er.textContent = 'オフラインのため記録できません。'; return; }
       if (go.dataset.busy) return;
-      if (genOf(id)?.rev !== g.rev || busy(id)) { er.textContent = 'この間に燃料が変わりました。「やめる」を押して、画面を見てからもう一度操作してください。'; return; }
+      if (genOf(id)?.expiresAt !== g.expiresAt) { er.textContent = 'この間に燃料が変わりました。「やめる」を押して、画面を見てからもう一度操作してください。'; return; }
       go.dataset.busy = 1; const t1 = now(), cm = Object.fromEntries(Object.entries(c).filter(([, n]) => n > 0));
       closeModal();
-      saveNow([{ coll: 'gens', id, rev: g.rev, before: g.expiresAt, after: t1 + fuelSec(c) * 1000, data: { counts: cm, appAt: t1 },
-        hist: { tcoll: 'gens', label: g.name + '（燃料）', base: where(baseOf(g.baseId)), kind: 'fuel' } }]);
+      saveNow([{ coll: 'gens', id, ch: { expiresAt: t1 + fuelSec(c) * 1000, counts: cm, appAt: t1 } }]);
     });
   });
 }
@@ -330,71 +422,25 @@ $('#bulkGo').addEventListener('click', () => {
 });
 $('#fMap').addEventListener('change', renderBases);
 
-/* ---------- 保存（押したらすぐ画面を変え、裏でサーバーに保存する。保存できなければ元の時間に戻す） ---------- */
-// raw＝サーバーから届いたまま、timers/gens＝保存中の分を重ねた、画面に出すもの
-const raw = { timers: [], gens: [] }, saves = new Map();   // saves: id → { coll, data, hid, st: saving|slow|saved|done|fail, show, msg }
-const SLOW_MS = 6000, GIVEUP_MS = 20000, SAVED_MS = 5000;
-const busy = id => ['saving', 'slow'].includes(saves.get(id)?.st);
-const dis = id => busy(id) ? ' disabled' : '';
-const saveMark = id => { const st = saves.get(id)?.st, m = { saving: ['', '保存中…'], slow: ['wait', '保存に時間がかかっています…'], saved: ['ok', '✓ 保存しました'], fail: ['ng', '保存できませんでした（元の時間のままです）'] }[st]; return m ? `<div class="smark ${m[0]}">${m[1]}</div>` : ''; };
-function settle() {
-  for (const [id, p] of saves) {
-    const x = raw[p.coll].find(v => v.id === id);
-    if (!x) { if (!busy(id)) saves.delete(id); continue; }
-    if (x.last === p.hid && p.st !== 'saved' && p.st !== 'done') markSaved(id, p);   // 返事より先に、保存された内容が届いた
-    if (x.rev >= p.data.rev && p.st === 'done') saves.delete(id);
-  }
-  const over = c => raw[c].map(x => { const p = saves.get(x.id); return p?.show && x.rev < p.data.rev ? { ...x, ...p.data } : x; });
-  timers = over('timers'); gens = over('gens'); renderSaves(); render();
+/* ---------- 更新の印（押したら、その場で保存が終わる） ---------- */
+const fresh = new Map(), FRESH_MS = 5000; let barTimer = 0;   // fresh：id → いつまで「更新しました」を出すか
+const saveMark = id => fresh.get(id) > Date.now() ? '<div class="smark ok">✓ 更新しました</div>' : '';
+function bar(cls, txt) {
+  clearTimeout(barTimer); const el = $('#saveBar'); el.hidden = !txt; el.className = cls; $('#saveTxt').textContent = txt; $('#saveClose').hidden = cls !== 'ng';
+  if (cls === 'ok') barTimer = setTimeout(() => { el.hidden = true; }, FRESH_MS);
 }
-function markSaved(id, p) {
-  p.st = 'saved'; p.show = true;
-  setTimeout(() => { if (saves.get(id) === p) { p.st = 'done'; settle(); } }, SAVED_MS);
-}
-function renderSaves() {
-  const all = [...saves.values()], has = st => all.filter(p => p.st === st), f = has('fail'), el = $('#saveBar');
-  const [cls, txt] = f.length ? ['ng', f[0].msg] : has('slow').length ? ['wait', '保存に時間がかかっています。もう一度押さずに、このままお待ちください。']
-    : has('saving').length ? ['', '保存中…'] : has('saved').length ? ['ok', '✓ 保存しました'] : ['', ''];
-  el.hidden = !txt; el.className = cls; $('#saveTxt').textContent = txt; $('#saveClose').hidden = !f.length;
-}
-$('#saveClose').addEventListener('click', () => { for (const [id, p] of saves) if (p.st === 'fail') saves.delete(id); settle(); });
-// items: [{ coll, id, rev（押した時に見えていた版）, before, after, data（画面と書類に入れる中身）, hist }]
-// 版と前の時間が合わないと、Firestoreのルールが断る。だから先に読みに行かず、1往復で保存できる
-async function saveNow(items) {
-  const team0 = tid; let stop = false;
-  const ps = items.map(i => { const p = { coll: i.coll, hid: newId(), st: 'saving', show: true, data: { ...i.data, expiresAt: i.after, rev: i.rev + 1 } }; saves.set(i.id, p); return p; });
-  const live = () => tid === team0, mine = i => saves.get(items[i].id) === ps[i];
-  const ok = () => { ps.forEach((p, i) => { if (mine(i) && p.st !== 'saved' && p.st !== 'done') markSaved(items[i].id, p); }); if (live()) settle(); };
-  const fail = msg => { ps.forEach((p, i) => { if (mine(i)) Object.assign(p, { st: 'fail', show: false, msg }); }); if (live()) settle(); };
-  settle();
-  const slow = setTimeout(() => { ps.forEach(p => { if (p.st === 'saving') p.st = 'slow'; }); if (live()) settle(); }, SLOW_MS);
-  const sent = runTransaction(db, async tx => {
-    if (stop) throw { code: 'cancelled' };
-    items.forEach((i, n) => {
-      tx.set(doc(db, 'teams', team0, 'history', ps[n].hid), { timerId: i.id, ...i.hist, before: i.before, after: i.after, by: me.nick, byUid: uid, at: serverTimestamp() });
-      tx.update(doc(db, 'teams', team0, i.coll, i.id), { ...ps[n].data, by: me.nick, byUid: uid, last: ps[n].hid });
-    });
-  });
-  sent.catch(() => {});
-  let err = null;
-  try { await Promise.race([sent, wait(GIVEUP_MS).then(() => { throw { code: 'late' }; })]); } catch (e) { err = e; stop = true; }
-  clearTimeout(slow);
-  if (!err) { ok(); return; }
-  if (ps.every(p => p.st === 'saved' || p.st === 'done')) return;
-  // 返事だけが届かなかったこともあるので、サーバーの今の値を見てから決める（まとめて保存なので、1つ見ればわかる）
-  let now1 = null;
-  try { now1 = await Promise.race([getDocFromServer(doc(db, 'teams', team0, items[0].coll, items[0].id)), wait(8000).then(() => null)]); } catch (e) {}
-  if (now1?.exists() && now1.data().last === ps[0].hid) { ok(); return; }
-  fail(now1 && !now1.exists() ? '保存できませんでした。このタイマーは、別の端末で消されています。'
-    : now1 && now1.data().rev !== items[0].rev ? '保存できませんでした。別の端末で先に変えています。画面の時間を見てから、もう一度押してください。'
-    : now1 && err.code !== 'late' && !String(err.code).includes('unavailable') ? '保存できませんでした。元の時間に戻しました。もう一度押してください。'
-    : '保存できたか確かめられないので、元の時間に戻しました。電波のよい所で時間を見て、変わっていなければもう一度押してください。');
-  sent.then(ok, () => {});   // あきらめたあとで届いたとき
+$('#saveClose').addEventListener('click', () => bar('', ''));
+// items: [{ coll, id, ch }]。端末に書けなければ、時間は元のままで、赤い枠で知らせる
+function saveNow(items) {
+  try { change(d => items.forEach(i => edit(d, i.coll, i.id, i.ch))); }
+  catch (e) { bar('ng', `更新できませんでした（元の時間のままです）。${errText(e)}`); render(); return; }
+  const until = Date.now() + FRESH_MS; items.forEach(i => fresh.set(i.id, until));
+  bar('ok', '✓ 更新しました'); render(); setTimeout(() => { if (!$('#modal').classList.contains('on')) render(); }, FRESH_MS + 100);
 }
 
 /* ---------- 更新（個別・一括・手動入力） ---------- */
 function confirmUpdate(ids, manual) {
-  const ts = ids.filter(i => !busy(i)).map(timerOf).filter(Boolean); if (!ts.length) return;   // ts は、確認画面を開いた時点の中身
+  const ts = ids.map(timerOf).filter(Boolean); if (!ts.length) return;   // ts は、確認画面を開いた時点の中身
   const b = baseOf(ts[0].baseId), t0 = now();
   const newExp = t => manual ? t0 + manual.ms : t0 + t.durMin * MIN;
   const rows = ts.map(t => `<li><b>${esc(t.label)}</b>：<span class="num">${remTxt(t.expiresAt - t0)}</span> → <span class="num" style="color:var(--acc)">${remTxt(newExp(t) - t0)}</span><br><span class="small">新しい消滅予定 ${fmtDate(newExp(t))}</span></li>`).join('');
@@ -402,19 +448,17 @@ function confirmUpdate(ids, manual) {
     <dl class="kv"><dt>マップ</dt><dd>${esc(b?.map)}</dd><dt>サーバー番号</dt><dd class="num">${esc(b?.server)}</dd>${b?.name ? `<dt>拠点名</dt><dd>${esc(b.name)}</dd>` : ''}</dl>
     <ul class="ulist">${rows}</ul>
     <label class="chk"><input type="checkbox" id="ok">ARK内で実際に消滅タイマーが更新されたことを確認しました</label>
-    <p class="err" id="mErr">${online() ? '' : 'オフラインのため更新できません。'}</p>
+    <p class="err" id="mErr"></p>
     <div class="mbtn"><button data-close>やめる</button><button class="pri" id="go" disabled>更新を確定</button></div>`,
   box => {
     const ok = box.querySelector('#ok'), go = box.querySelector('#go'), er = box.querySelector('#mErr');
-    ok.addEventListener('change', () => go.disabled = !ok.checked || !online());
+    ok.addEventListener('change', () => go.disabled = !ok.checked);
     go.addEventListener('click', () => {
       if (go.dataset.busy) return;
-      if (!online()) { er.textContent = 'オフラインのため更新できません。'; return; }
-      if (ts.some(t => timerOf(t.id)?.rev !== t.rev || busy(t.id))) { er.textContent = 'この間に時間が変わりました。「やめる」を押して、画面の時間を見てからもう一度操作してください。'; return; }
+      if (ts.some(t => timerOf(t.id)?.expiresAt !== t.expiresAt)) { er.textContent = 'この間に時間が変わりました。「やめる」を押して、画面の時間を見てからもう一度操作してください。'; return; }
       go.dataset.busy = 1; const t1 = now();
       ids.forEach(i => sel.delete(i)); closeModal();
-      saveNow(ts.map(t => ({ coll: 'timers', id: t.id, rev: t.rev, before: t.expiresAt, after: manual ? t1 + manual.ms : t1 + t.durMin * MIN, data: { gameAt: t1, appAt: t1 },
-        hist: { label: t.label, base: where(baseOf(t.baseId)), kind: manual ? 'manual' : 'update' } })));
+      saveNow(ts.map(t => ({ coll: 'timers', id: t.id, ch: { expiresAt: manual ? t1 + manual.ms : t1 + t.durMin * MIN, appAt: t1 } })));
     });
   });
 }
@@ -431,16 +475,10 @@ function manualInput(id) {
   }));
 }
 
-/* ---------- 並び替え（自分だけの設定。端末と users/自分 の両方に残すので、別の端末でも同じ順になる） ---------- */
-// orders[どの一覧か] = { m: 並べ方, ids: 自分で決めた順, at: 変えた時刻 }
-let orders = {}; try { orders = JSON.parse(store.get('ak.order') || '{}') || {}; } catch (e) {}
-function loadOrders(o) {
-  for (const k in o || {}) if (!orders[k] || (o[k].at || 0) > (orders[k].at || 0)) orders[k] = o[k];
-  store.set('ak.order', JSON.stringify(orders)); render();
-}
+/* ---------- 並び替え ---------- */
+// data.order[どの一覧か] = { m: 並べ方, ids: 自分で決めた順, at: 変えた時刻 }
 function saveOrder(key, m, ids) {
-  orders[key] = { m, ids, at: now() }; store.set('ak.order', JSON.stringify(orders));
-  rawSet(doc(db, 'users', uid), { order: { [key]: orders[key] } }, { merge: true }).catch(() => {});   // 送れなくても、この端末には残る
+  try { change(d => { d.order[key] = { m, ids, at: now() }; }); } catch (e) { bar('ng', errText(e)); }
 }
 const byName = (a, b) => String(a).localeCompare(String(b), 'ja', { numeric: true });
 // 一覧ごとの並べ方。はじめのものが、何も選んでいないときの順
@@ -451,7 +489,7 @@ const SORTS = {
 };
 const worstOfMap = m => Math.min(...bases.filter(b => b.map === m).map(b => worstOf(b.id)), Infinity);
 const cmpInf = (a, b, f) => { const d = f(a, b); return Number.isNaN(d) ? 0 : d; };   // 期限なしどうしは Infinity−Infinity になる
-function sorted(kind, key, list, o = orders[key]) {
+function sorted(kind, key, list, o = data.order[key]) {
   const S = SORTS[kind], first = Object.keys(S.by)[0], out = list.slice().sort((a, b) => cmpInf(a, b, S.by[S.by[o?.m] ? o.m : first][1]));
   if (o?.m !== 'own') return out;
   const at = x => { const i = (o.ids || []).indexOf(S.id(x)); return i < 0 ? 1e6 : i; };   // あとから増えたものは下に
@@ -459,7 +497,7 @@ function sorted(kind, key, list, o = orders[key]) {
 }
 const sortBtn = (kind, n) => n > 1 ? `<div class="sortbar"><button data-sort="${kind}">⇅ 並び替え</button></div>` : '';
 function sortForm(kind, key, list) {
-  const S = SORTS[kind]; let m = orders[key]?.m || Object.keys(S.by)[0], cur = sorted(kind, key, list), busy = false;
+  const S = SORTS[kind]; let m = data.order[key]?.m || Object.keys(S.by)[0], cur = sorted(kind, key, list), busy = false;
   openModal(`<h2>${S.t}の並び替え</h2><form id="sf">${Object.entries(S.by).map(([k, [t]]) => [k, t]).concat([['own', '自分で決めた順']]).map(([k, t]) => `<label class="chk thin"><input type="radio" name="m" value="${k}"${k === m ? ' checked' : ''}>${t}</label>`).join('')}</form>
     <p class="small">▲▼を押すと、好きな順に動かせます。</p><div id="sl"></div>
     <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">この順にする</button></div>`,
@@ -476,29 +514,27 @@ function sortForm(kind, key, list) {
   });
 }
 
-/* ---------- 巡回のチェック（拠点の書類に残すので、別の端末でも同じものが見える） ---------- */
+/* ---------- 巡回のチェック ---------- */
 const patrolN = b => Array.from({ length: Math.max(0, Math.min(30, b.patrolCount || 0)) }, (_, i) => !!b.patrolDone?.['p' + (i + 1)]);
 function patrolBox(b) {
   const ds = patrolN(b); if (!ds.length) return '';
-  const n = ds.filter(Boolean).length, id = esc(b.id), all = n === ds.length, at = millis(b.patrolAt), lock = canAdd() ? '' : ' disabled';
-  return `<div class="pbox${all ? ' all' : ''}"><div class="ptop"><b>巡回 <span class="num">${n}／${ds.length}</span>か所${all ? '　ぜんぶ回った！' : ''}</b>${n && canAdd() ? `<button data-pr="${id}">${all ? '次の巡回へ' : 'チェックを消す'}</button>` : ''}</div>
-    <div class="pchk">${ds.map((on, i) => `<button data-pc="${id}" data-n="${i + 1}" aria-pressed="${on}" aria-label="${i + 1}か所目"${lock}>${on ? '✓' : i + 1}</button>`).join('')}</div>
-    ${n && b.patrolBy ? `<div class="small">最後のチェック：${at ? ago(at) : 'たった今'}</div>` : ''}</div>`;
+  const n = ds.filter(Boolean).length, id = esc(b.id), all = n === ds.length, at = b.patrolAt;
+  return `<div class="pbox${all ? ' all' : ''}"><div class="ptop"><b>巡回 <span class="num">${n}／${ds.length}</span>か所${all ? '　ぜんぶ回った！' : ''}</b>${n ? `<button data-pr="${id}">${all ? '次の巡回へ' : 'チェックを消す'}</button>` : ''}</div>
+    <div class="pchk">${ds.map((on, i) => `<button data-pc="${id}" data-n="${i + 1}" aria-pressed="${on}" aria-label="${i + 1}か所目">${on ? '✓' : i + 1}</button>`).join('')}</div>
+    ${n && at ? `<div class="small">最後のチェック：${ago(at)}</div>` : ''}</div>`;
 }
-async function savePatrol(b, change) {
-  if (!online()) { info('チェックできません', 'オフラインのため送れません。電波のよい所でもう一度押してください。'); return; }
-  try { await updateDoc(doc(db, 'teams', tid, 'bases', b.id), { ...change, patrolBy: me.nick, patrolAt: serverTimestamp() }); }
-  catch (e) { info('チェックできませんでした', errText(e)); }
+function savePatrol(b, done) {
+  try { change(d => edit(d, 'bases', b.id, { patrolDone: done, patrolAt: now() })); render(); } catch (e) { info('チェックできませんでした', errText(e)); }
 }
 function resetPatrol(b) {
-  const ds = patrolN(b), go = () => savePatrol(b, { patrolDone: {} });
+  const ds = patrolN(b), go = () => savePatrol(b, {});
   if (ds.every(Boolean)) { go(); return; }
   openModal(`<h2>チェックを消す</h2><p>まだ回っていない所が${ds.filter(x => !x).length}か所あります。チェックをぜんぶ消して、最初からにしますか？</p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">消す</button></div>`,
     box => box.querySelector('#go').addEventListener('click', () => { closeModal(); go(); }));
 }
 
 /* ---------- 拠点タブ（マップの一覧 → 拠点／期限が近い順） ---------- */
-let listMode = 'base', openMap = null, openBase = null, basesReady = false;
+let listMode = 'base', openMap = null, openBase = null;
 const editing = new Set();   // 「編集」を押している拠点（削除・名前の変更ボタンを出す）
 const hasFuel = g => Object.values(g.counts || {}).some(n => n > 0);
 const dinoPreset = () => presets().find(p => p.type === 'dino') || DEF_PRESETS.find(p => p.type === 'dino');
@@ -513,7 +549,6 @@ const worstPct = (bs, w, t0) => {
 const edgeOf = (w, t0) => w === Infinity ? 'var(--line)' : w <= t0 ? 'var(--dead)' : level(w - t0).c;
 const mapOrder = m => MAPS.includes(m) ? MAPS.indexOf(m) : 99;
 const ago = at => { if (!at) return '—'; const ms = now() - at; return ms < H ? `${Math.max(1, Math.floor(ms / MIN))}分前` : ms < D ? `${Math.floor(ms / H)}時間前` : `${Math.floor(ms / D)}日前`; };
-const millis = v => v?.toMillis?.() ?? (typeof v === 'number' ? v : 0);
 // −／＋ で数をえらぶ
 const stepVal = i => Math.min(+i.max, Math.max(+i.min, parseInt(i.value) || 0));
 const stepper = (name, val, min, max, unit) => `<div class="step"><button type="button" data-step="-1" aria-label="へらす">−</button><label><input type="number" inputmode="numeric" name="${name}" min="${min}" max="${max}" value="${val}">${unit}</label><button type="button" data-step="1" aria-label="ふやす">＋</button></div>`;
@@ -526,10 +561,10 @@ $('#mBase').addEventListener('click', () => { listMode = 'base'; nav.replaceStat
 $('#mDue').addEventListener('click', () => { listMode = 'due'; nav.replaceState({ ...nav.state, ...place() }, ''); render(); });
 $('#regBtn').addEventListener('click', () => registerBase(openMap));
 
-const mapList = () => [...new Set(bases.map(b => b.map).concat(team?.personal ? chars.filter(c => !c.uploaded && c.map).map(c => c.map) : []))];
+const mapList = () => [...new Set(bases.map(b => b.map).concat(chars.filter(c => !c.uploaded && c.map).map(c => c.map)))];
 function renderBases() {
-  const maps = sorted('maps', 'maps:' + tid, mapList());   // 拠点があるマップと、キャラがいるマップ
-  if (basesReady) {   // 消した拠点・マップを開いたままなら、1つ上の一覧へ
+  const maps = sorted('maps', 'maps', mapList());   // 拠点があるマップと、キャラがいるマップ
+  {   // 消した拠点・マップを開いたままなら、1つ上の一覧へ
     const b = openBase && baseOf(openBase);
     if (openBase && !b) { openBase = null; if (!bases.some(x => x.map === openMap)) openMap = null; } else if (b) openMap = b.map;
     if (openMap && !maps.includes(openMap)) openMap = null;
@@ -541,7 +576,6 @@ function renderBases() {
   if (due) { renderTimers(); return; }
   $('#bulk').classList.remove('on');
   const t0 = now();
-  if (!basesReady) { $('#baseList').innerHTML = '<div class="empty">読み込み中…</div>'; return; }
   if (openBase) { $('#baseList').innerHTML = baseCard(baseOf(openBase), t0); return; }   // 選んだ拠点の情報だけ
   const near = (bs, w) => w === Infinity ? '' : `<span class="rbox">${ring(worstPct(bs, w, t0), w - t0)}<span class="rem num">${remHTML(w - t0)}</span></span>`;
   if (!openMap) {
@@ -554,7 +588,7 @@ function renderBases() {
     }).join('') : '<div class="empty">拠点がまだありません。「＋ 拠点を登録」から、建材・ペット・発電機までまとめて登録できます。</div>';
     return;
   }
-  const bs = sorted('bases', `bases:${tid}:${openMap}`, bases.filter(b => b.map === openMap));
+  const bs = sorted('bases', `bases:${openMap}`, bases.filter(b => b.map === openMap));
   $('#baseList').innerHTML = bs.length ? sortBtn('bases', bs.length) + bs.map(b => {
     const w = worstOf(b.id), ds = patrolN(b);
     return `<button class="mapcard" data-base="${esc(b.id)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>サーバー <span class="num">${esc(b.server)}</span></b><span class="arrow">›</span></span>
@@ -569,27 +603,27 @@ function baseCard(b, t0) {
   const info = [b.patrol ? '巡回：' + b.patrol : '', b.memo || '', b.petsMemo ? 'ペットのメモ：' + b.petsMemo : ''].filter(Boolean);
   const tRows = ts.map(t => {
     const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
-    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}${dis(t.id)}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>${saveMark(t.id)}
-      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}"${dis(t.id)}>削除</button>` : ''}${ed && t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}"${dis(t.id)}>建材変更</button>` : ''}</div></div></div></div>`;
+    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>${saveMark(t.id)}
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span>${ed ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}${ed && t.type !== 'dino' ? `<button data-mat="${esc(t.id)}">建材変更</button>` : ''}</div></div></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
     return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>${ICON.power}${esc(g.name)}</b>${f ? `<span class="badge">${L.t}</span>` : ''}</div>${saveMark(g.id)}
-      <div class="rbox">${ring(f ? pctOf(ms, fuelSec(g.counts) * 1000) : 0, f ? ms : 0, true)}<div>${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}<div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}"${dis(g.id)}>削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}"${dis(g.id)}>名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}"${dis(g.id)}>燃料を記録</button></div></div></div></div>`;
+      <div class="rbox">${ring(f ? pctOf(ms, fuelSec(g.counts) * 1000) : 0, f ? ms : 0, true)}<div>${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}<div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div></div></div>`;
   }).join('');
-  const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(millis(b.petsFedAt))}）` : '<span style="color:#ffa3b8">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
+  const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(b.petsFedAt)}）` : '<span style="color:#ffa3b8">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
   return `<div class="panel" style="border-color:${edgeOf(worstOf(b.id), t0)}">
     <div class="trow top0"><div>${b.name ? `<div class="srv">サーバー <span class="num">${esc(b.server)}</span></div><h2 class="bname">${esc(b.name)}</h2>` : `<h2 class="bname">サーバー <span class="num">${esc(b.server)}</span></h2>`}${info.map(x => `<div class="patrol">${esc(x)}</div>`).join('')}</div>
-      ${canAdd() || canDel() ? `<button data-ed="${id}"${ed ? ' class="pri"' : ''}>${ed ? '完了' : '編集'}</button>` : ''}</div>
+      <button data-ed="${id}"${ed ? ' class="pri"' : ''}>${ed ? '完了' : '編集'}</button></div>
     ${patrolBox(b)}
-    ${ed && canAdd() ? `<button class="full" data-eb="${id}">拠点の情報を変える</button>` : ''}
+    ${ed ? `<button class="full" data-eb="${id}">拠点の情報を変える</button>` : ''}
     ${tRows}
     ${ts.length ? `<div class="row">${ts.length > 1 ? `<button data-all="${id}">${picked === ts.length ? 'チェックを外す' : 'すべてチェック'}</button>` : ''}<button class="pri grow" data-upsel="${id}"${picked ? '' : ' disabled'}>${picked ? `チェックした${picked}件を更新` : '更新するものにチェック'}</button></div>` : ''}
     ${gRows}
-    ${!ed && !ts.length && !gs.length && canAdd() ? '<p class="small">タイマーも発電機もまだありません。右上の「編集」を押すと足せます。</p>' : ''}
+    ${!ed && !ts.length && !gs.length ? '<p class="small">タイマーも発電機もまだありません。右上の「編集」を押すと足せます。</p>' : ''}
     <div class="pets"><span>恐竜・ペット：${pets}</span><button data-pets="${id}">変える</button></div>
-    ${ed && canAdd() ? `<div class="row" style="margin-top:8px"><button data-at="${id}">＋ タイマー</button><button data-ag="${id}">＋ 発電機</button></div>` : ''}
-    ${ed && canDel() ? `<button class="danger full" data-db="${id}">この拠点を削除</button>` : ''}
+    ${ed ? `<div class="row" style="margin-top:8px"><button data-at="${id}">＋ タイマー</button><button data-ag="${id}">＋ 発電機</button></div>` : ''}
+    ${ed ? `<button class="danger full" data-db="${id}">この拠点を削除</button>` : ''}
   </div>`;
 }
 
@@ -600,11 +634,11 @@ $('#baseList').addEventListener('click', e => {
   if (d.base) goTo({ view: 'bases', openMap, openBase: d.base });
   if (d.ed) { editing.has(d.ed) ? editing.delete(d.ed) : editing.add(d.ed); render(); }
   if (d.mat) changeMat(d.mat);
-  if (d.sort === 'maps') sortForm('maps', 'maps:' + tid, mapList());
-  if (d.sort === 'bases') sortForm('bases', `bases:${tid}:${openMap}`, bases.filter(b => b.map === openMap));
-  if (d.pc) { const b = baseOf(d.pc); if (b) savePatrol(b, { [`patrolDone.p${d.n}`]: !b.patrolDone?.['p' + d.n] }); }
+  if (d.sort === 'maps') sortForm('maps', 'maps', mapList());
+  if (d.sort === 'bases') sortForm('bases', `bases:${openMap}`, bases.filter(b => b.map === openMap));
+  if (d.pc) { const b = baseOf(d.pc); if (b) { const k = 'p' + d.n, x = { ...b.patrolDone }; if (x[k]) delete x[k]; else x[k] = true; savePatrol(b, x); }; }
   if (d.pr) { const b = baseOf(d.pr); if (b) resetPatrol(b); }
-  if (d.all) { const ts = baseTimers(d.all).filter(t => !busy(t.id)), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
+  if (d.all) { const ts = baseTimers(d.all), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
   if (d.upsel) {
     const ids = baseTimers(d.upsel).filter(t => sel.has(t.id)).map(t => t.id);
     if (ids.length > 8) info('まとめて更新できません', '一度にまとめて更新できるのは8件までです。チェックを減らしてください。'); else confirmUpdate(ids);
@@ -615,16 +649,11 @@ $('#baseList').addEventListener('click', e => {
   if (d.eb) baseForm(baseOf(d.eb));
   if (d.at) addTimerForm(d.at);
   if (d.ag) addGenForm(d.ag);
-  if (d.dt) { const t = timerOf(d.dt); askDelete(`タイマー「${t.label}」を削除します。`, async () => { await deleteDoc(doc(db, 'teams', tid, 'timers', t.id)); sel.delete(t.id); }); }
-  if (d.dg) { const g = genOf(d.dg); askDelete(`「${g.name}」を削除します。`, () => deleteDoc(doc(db, 'teams', tid, 'gens', g.id))); }
+  if (d.dt) { const t = timerOf(d.dt); askDelete(`タイマー「${t.label}」を削除します。`, () => { change(x => drop(x, 'timers', v => v.id === t.id)); sel.delete(t.id); }); }
+  if (d.dg) { const g = genOf(d.dg); askDelete(`「${g.name}」を削除します。`, () => change(x => drop(x, 'gens', v => v.id === g.id))); }
   if (d.db) {
     const b = baseOf(d.db);
-    askDelete(`${where(b)} の拠点と、そのタイマー・発電機をすべて削除します。`, async () => {
-      const w = writeBatch(db);
-      timers.filter(t => t.baseId === b.id).forEach(t => w.delete(doc(db, 'teams', tid, 'timers', t.id)));
-      gens.filter(g => g.baseId === b.id).forEach(g => w.delete(doc(db, 'teams', tid, 'gens', g.id)));
-      w.delete(doc(db, 'teams', tid, 'bases', b.id)); await w.commit();
-    });
+    askDelete(`${where(b)} の拠点と、そのタイマー・発電機をすべて削除します。`, () => change(x => { drop(x, 'timers', v => v.baseId === b.id); drop(x, 'gens', v => v.baseId === b.id); drop(x, 'bases', v => v.id === b.id); }));
   }
 });
 function askDelete(msg, fn) {
@@ -638,8 +667,7 @@ function askDelete(msg, fn) {
 function modalSave(box, fn) {
   box.querySelector('#go').addEventListener('click', async ev => {
     const go = ev.currentTarget; if (go.dataset.busy) return; const err = box.querySelector('#mErr');
-    if (!online()) { err.textContent = 'オフラインのため保存できません。'; return; }
-    go.dataset.busy = 1; err.textContent = '送信中…';
+    go.dataset.busy = 1; err.textContent = '';
     try { const msg = await fn(); if (msg) { err.textContent = msg; delete go.dataset.busy; return; } closeModal(); render(); }
     catch (e) { err.textContent = errText(e); delete go.dataset.busy; }
   });
@@ -648,7 +676,7 @@ const saveBtns = label => `<p class="err" id="mErr"></p><div class="mbtn"><butto
 const mapSel = v => `<select name="map">${MAPS.map(m => `<option${m === v ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`;
 const timerDoc = (bid, p, label) => {
   const t1 = now(), dur = Math.round(p.d * 1440);
-  return { baseId: bid, label: label || p.label, type: p.type, durMin: dur, expiresAt: t1 + dur * MIN, gameAt: t1, appAt: t1, by: me.nick, byUid: uid, last: null, rev: 0 };
+  return { baseId: bid, label: label || p.label, type: p.type, durMin: dur, expiresAt: t1 + dur * MIN, appAt: t1 };
 };
 
 // 発電機：同じ種類に ①②… と番号をつける。置き場所があれば（ ）でつける
@@ -658,7 +686,7 @@ const circled = n => n >= 1 && n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `
 const genName = (kind, n, place) => (GEN_LABEL[kind] + circled(n) + (place ? `（${place}）` : '')).slice(0, 40);
 const genDoc = (bid, kind, name) => {
   const t1 = now();
-  return { baseId: bid, name, kind, fuel: kind === 'tek' ? 'element' : 'gas', expiresAt: t1, counts: {}, appAt: t1, by: me.nick, byUid: uid, last: null, rev: 0 };
+  return { baseId: bid, name, kind, fuel: kind === 'tek' ? 'element' : 'gas', expiresAt: t1, counts: {}, appAt: t1 };
 };
 
 const baseFields = (b, map) => `<label>マップ${mapSel(b?.map || map || MAPS[0])}</label>
@@ -684,13 +712,14 @@ function registerBase(map) {
     f.out.addEventListener('change', () => box.querySelector('#fedRow').hidden = !f.out.checked);
     modalSave(box, async () => {
       const server = f.server.value.trim().slice(0, 10); if (!server) return 'サーバー番号を入れてください。';
-      const out = f.out.checked, fed = out && f.fed.checked, bid = newId(), w = writeBatch(db), at = serverTimestamp();
-      w.set(doc(db, 'teams', tid, 'bases', bid), { map: f.map.value, server, name: '', patrolCount: stepVal(f.patrol), memo: f.memo.value.trim().slice(0, 100), createdBy: uid,
-        petsOut: out, petsFed: fed, petsCount: 0, petsMemo: '', petsBy: me.nick, petsByUid: uid, petsAt: at, ...(fed ? { petsFedAt: at } : {}) });
-      mats.filter(p => f['on_' + p.k].checked).concat(out ? [dp] : []).forEach(p => w.set(doc(db, 'teams', tid, 'timers', newId()), timerDoc(bid, p)));
+      const out = f.out.checked, fed = out && f.fed.checked, bid = newId(), at = now();
+      change(d => {
+        put(d, 'bases', { id: bid, map: f.map.value, server, name: '', patrolCount: stepVal(f.patrol), memo: f.memo.value.trim().slice(0, 100), patrol: '', patrolAt: 0, patrolDone: {},
+        petsOut: out, petsFed: fed, petsMemo: '', petsAt: at, petsFedAt: fed ? at : 0 });
+      mats.filter(p => f['on_' + p.k].checked).concat(out ? [dp] : []).forEach(p => put(d, 'timers', { id: newId(), ...timerDoc(bid, p) }));
       for (const [kind, n] of [['gen', stepVal(f.genN)], ['tek', stepVal(f.tekN)]])
-        for (let i = 1; i <= n; i++) w.set(doc(db, 'teams', tid, 'gens', newId()), genDoc(bid, kind, genName(kind, i)));
-      await w.commit();
+        for (let i = 1; i <= n; i++) put(d, 'gens', { id: newId(), ...genDoc(bid, kind, genName(kind, i)) });
+      });
     });
   });
 }
@@ -700,7 +729,7 @@ function baseForm(b) {
     const f = box.querySelector('#rf');
     modalSave(box, async () => {
       const server = f.server.value.trim().slice(0, 10); if (!server) return 'サーバー番号を入れてください。';
-      await updateDoc(doc(db, 'teams', tid, 'bases', b.id), { map: f.map.value, server, patrolCount: stepVal(f.patrol), memo: f.memo.value.trim().slice(0, 100) });
+      change(d => edit(d, 'bases', b.id, { map: f.map.value, server, patrolCount: stepVal(f.patrol), memo: f.memo.value.trim().slice(0, 100) }));
       if (openMap) openMap = f.map.value;
     });
   });
@@ -717,15 +746,14 @@ function addTimerForm(bid) {
     modalSave(box, async () => {
       const p = ps.find(x => x.k === f.p.value), n = k => Math.max(0, parseInt(f[k].value) || 0), dur = n('d') * 1440 + n('h') * 60 + n('m');
       if (dur <= 0 || dur > 60 * 1440) return '期間は1分以上60日以内にしてください。';
-      await setDoc(doc(db, 'teams', tid, 'timers', newId()), { ...timerDoc(bid, p, f.l.value.trim().slice(0, 40)), durMin: dur, expiresAt: now() + dur * MIN });
+      change(d => put(d, 'timers', { id: newId(), ...timerDoc(bid, p, f.l.value.trim().slice(0, 40)), durMin: dur, expiresAt: now() + dur * MIN }));
     });
   });
 }
-// 建材を変える（木造→石など）。日数（durMin）はルールで書きかえられないので、前のタイマーを消して新しい建材で作り直す（1回で保存）
-const canSwap = () => canAdd() && canDel();
+// 建材を変える（木造→石など）。前のタイマーを消して、新しい建材で作り直す
 const buildPresets = () => presets().filter(p => p.k !== 'custom' && p.type !== 'dino');
 function changeMat(id) {
-  const t = timerOf(id); if (!t) return; const seenRev = t.rev, ps = buildPresets();
+  const t = timerOf(id); if (!t) return; const ps = buildPresets();
   const cur = ps.find(p => p.label === t.label), named = !presets().some(p => p.label === t.label);   // 自分でつけた名前は残す
   openModal(`<h2>建材を変える</h2><p class="small" style="margin-top:0">${esc(where(baseOf(t.baseId)))}<br>いま：<b>${esc(t.label)}</b>（残り ${remTxt(t.expiresAt - now())}）</p><form id="cf">
     <h3 class="sub2">新しい建材</h3>
@@ -744,14 +772,8 @@ function changeMat(id) {
     modalSave(box, async () => {
       const p = pick(); if (!p) return '新しい建材を選んでください。';
       const nid = newId();
-      try {
-        await runTransaction(db, async tx => {
-          const ref = doc(db, 'teams', tid, 'timers', id), s = await tx.get(ref);
-          if (!s.exists() || s.data().rev !== seenRev) throw { code: 'aborted' };
-          tx.delete(ref);
-          tx.set(doc(db, 'teams', tid, 'timers', nid), { ...timerDoc(t.baseId, p, named ? f.l.value.trim().slice(0, 40) : ''), expiresAt: expOfNew(p, now(), s.data().expiresAt) });
-        });
-      } catch (err) { if (err.code === 'aborted') return '別の端末で先に更新しました。いったん閉じて、最新の値を見てからもう一度操作してください。'; throw err; }
+      if (timerOf(id)?.expiresAt !== t.expiresAt) return 'この間に時間が変わりました。いったん閉じて、画面の時間を見てからもう一度操作してください。';
+      change(d => { drop(d, 'timers', v => v.id === id); put(d, 'timers', { id: nid, ...timerDoc(t.baseId, p, named ? f.l.value.trim().slice(0, 40) : ''), expiresAt: expOfNew(p, now(), t.expiresAt) }); });
       if (sel.delete(id)) sel.add(nid);
     });
   });
@@ -765,9 +787,8 @@ function addGenForm(bid) {
   box => {
     const f = box.querySelector('#gf');
     modalSave(box, async () => {
-      const kind = f.kind.value, have = gens.filter(g => g.baseId === bid && genKind(g) === kind).length, w = writeBatch(db);
-      for (let i = 1, n = stepVal(f.n); i <= n; i++) w.set(doc(db, 'teams', tid, 'gens', newId()), genDoc(bid, kind, genName(kind, have + i, f.place.value.trim())));
-      await w.commit();
+      const kind = f.kind.value, have = gens.filter(g => g.baseId === bid && genKind(g) === kind).length;
+      change(d => { for (let i = 1, n = stepVal(f.n); i <= n; i++) put(d, 'gens', { id: newId(), ...genDoc(bid, kind, genName(kind, have + i, f.place.value.trim())) }); });
     });
   });
 }
@@ -776,14 +797,13 @@ function renameGen(id) {
   openModal(`<h2>発電機の名前を変える</h2><form class="form" id="gf"><label class="wide">名前<input name="nm" maxlength="40" value="${esc(g.name)}" placeholder="例：発電機①（北の畑）"></label></form>${saveBtns('保存')}`,
   box => modalSave(box, async () => {
     const v = box.querySelector('#gf').nm.value.trim().slice(0, 40); if (!v) return '名前を入れてください。';
-    await updateDoc(doc(db, 'teams', tid, 'gens', id), { name: v });
+    change(d => edit(d, 'gens', id, { name: v }));
   }));
 }
-// 恐竜・ペット：出したら恐竜の消滅タイマーをつける（追加できる人）。しまったら恐竜のタイマーも消す（削除できる人）
+// 恐竜・ペット：出したら恐竜の消滅タイマーをつける。しまったら恐竜のタイマーも消す
 function petsForm(id) {
   const b = baseOf(id); if (!b) return; const dt = dinoOf(id), dp = dinoPreset();
-  const note = dt ? (canDel() ? 'しまうと、この拠点の恐竜のタイマーも消えます。' : 'しまっても、恐竜のタイマーは残ります（消せる人に消してもらってください）。')
-    : (canAdd() ? `出すと、恐竜の消滅タイマー（${dp.d}日・満タン）がつきます。` : '出しても、恐竜のタイマーはつきません（追加できる人につけてもらってください）。');
+  const note = dt ? 'しまうと、この拠点の恐竜のタイマーも消えます。' : `出すと、恐竜の消滅タイマー（${dp.d}日・満タン）がつきます。`;
   openModal(`<h2>恐竜・ペットの状態</h2><p class="small" style="margin-top:0">${esc(where(b))}</p><form id="pf">
     <label class="chk thin"><input type="checkbox" name="out"${b.petsOut ? ' checked' : ''}>出している（チェックなし＝しまっている）</label>
     <label class="chk thin" id="fedRow"${b.petsOut ? '' : ' hidden'}><input type="checkbox" name="fed"${b.petsFed ? ' checked' : ''}>エサやりをした</label></form>
@@ -792,11 +812,12 @@ function petsForm(id) {
     const f = box.querySelector('#pf');
     f.out.addEventListener('change', () => box.querySelector('#fedRow').hidden = !f.out.checked);
     modalSave(box, async () => {
-      const out = f.out.checked, fed = out && f.fed.checked, w = writeBatch(db);
-      w.update(doc(db, 'teams', tid, 'bases', id), { petsOut: out, petsFed: fed, petsBy: me.nick, petsByUid: uid, petsAt: serverTimestamp(), ...(fed && !b.petsFed ? { petsFedAt: serverTimestamp() } : {}) });
-      if (out && !dt && canAdd()) w.set(doc(db, 'teams', tid, 'timers', newId()), timerDoc(id, dp));
-      if (!out && dt && canDel()) { w.delete(doc(db, 'teams', tid, 'timers', dt.id)); sel.delete(dt.id); }
-      await w.commit();
+      const out = f.out.checked, fed = out && f.fed.checked;
+      change(d => {
+        edit(d, 'bases', id, { petsOut: out, petsFed: fed, petsAt: now(), ...(fed && !b.petsFed ? { petsFedAt: now() } : {}) });
+        if (out && !dt) put(d, 'timers', { id: newId(), ...timerDoc(id, dp) });
+        if (!out && dt) { drop(d, 'timers', v => v.id === dt.id); sel.delete(dt.id); }
+      });
     });
   });
 }
@@ -805,30 +826,17 @@ function petsForm(id) {
 function renderHome() {
   const t0 = now(), exp = timers.map(t => t.expiresAt).concat(gens.filter(hasFuel).map(g => g.expiresAt));
   const tn = exp.filter(x => x > t0 && x - t0 < 24 * H).length, td = exp.filter(x => x <= t0).length;
-  $('#homeBases').innerHTML = !basesReady ? '<p class="small">読み込み中…</p>' : `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${bases.length}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>`;
+  $('#homeBases').innerHTML = `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${bases.length}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>`;
   $('#homeChars').innerHTML = chars.length ? `<p style="margin:0 0 4px"><b>キャラ ${chars.length}人</b></p>${chars.slice().sort((a, b) => a.uploaded - b.uploaded || mapOrder(a.map) - mapOrder(b.map)).slice(0, 6).map(c => `<div>・${esc(c.name)}：${c.uploaded ? 'アップロード中' : esc(c.map)}</div>`).join('')}${chars.length > 6 ? `<div class="small">ほか ${chars.length - 6}人</div>` : ''}` : '<p class="small">キャラはまだ登録されていません。</p>';
 }
 // 枠のどこを押しても開く
-$('#tapBases').addEventListener('click', () => { if (tid) goTo({ view: 'bases', listMode: 'base' }); });
+$('#tapBases').addEventListener('click', () => { goTo({ view: 'bases', listMode: 'base' }); });
 $('#tapChars').addEventListener('click', () => goTo({ view: 'chars' }));
 document.addEventListener('touchstart', () => {}, { passive: true });   // iPhoneで、押している間の色を出すために必要
 
-/* ---------- キャラクター（完全に個人のもの：いつも「個人の管理」に入れる） ---------- */
-let chars = [], openChar = null, charUnsub = null;
-const personalId = () => myTeams.find(t => t.personal)?.id;
+/* ---------- キャラクター ---------- */
+let openChar = null;
 const charsOn = m => chars.filter(c => !c.uploaded && c.map === m);
-const charRef = id => doc(db, 'teams', personalId(), 'chars', id);
-function listenChars() {
-  const p = personalId(); if (charUnsub || !p) return;
-  charUnsub = onSnapshot(collection(db, 'teams', p, 'chars'), s => {
-    chars = s.docs.map(d => {
-      const x = d.data(), bosses = { ...x.bosses }, old = 'The Island|オーバーシア';
-      if (old in bosses) { bosses['The Island|監督者'] = bosses[old]; delete bosses[old]; }
-      return { id: d.id, ...x, uploaded: !!x.uploaded, maps: x.maps || {}, bosses, at: millis(x.updatedAt) || now() };
-    }).filter(c => c.byUid === uid).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
-    render();
-  }, () => { charUnsub = null; });
-}
 // ascend＝倒すとレベル上限が上がる、tiers＝ガンマ／ベータ／アルファがある
 const B = (n, ascend = false, tiers = true) => ({ n, ascend, tiers });
 const BOSSES = {
@@ -868,10 +876,10 @@ function renderChars() {
     const row = x => `<button class="crow" data-char="${esc(x.id)}"><span class="cn"><b>${esc(x.name)}</b><span class="small">Lv上限 <span class="num">${levelCap(x.bosses)}</span></span></span><span class="arrow">›</span></button>`;
     const card = (t, cs, none, empty = 'トライブに入っているキャラはいません') => `<div class="panel cmap${none ? ' up' : ''}"><div class="mt"><b>${esc(t)}</b><span class="small"><span class="num">${cs.length}</span>人</span></div>${cs.length ? cs.map(row).join('') : `<div class="small">${empty}</div>`}</div>`;
     // 出すのは拠点を登録したマップだけ。並びは拠点のマップ一覧と同じ
-    const inTribe = (c, m) => c.maps[m] > 0, ms = sorted('maps', 'maps:' + tid, [...new Set(bases.map(b => b.map))]);
+    const inTribe = (c, m) => c.maps[m] > 0, ms = sorted('maps', 'maps', [...new Set(bases.map(b => b.map))]);
     const ups = list.filter(c => c.uploaded), rest = list.filter(c => !ms.some(m => inTribe(c, m)));   // どのマップの枠にも出ないキャラは、最後にまとめる
     $('#charView').innerHTML = `<button class="pri full" data-new style="margin-bottom:10px">＋ キャラを登録</button>
-      ${sortBtn('chars', chars.length)}${chars.length ? `<p class="small">${ms.length ? '拠点を登録したマップごとに、トライブに入っているキャラが出ます。' : basesReady ? '拠点を登録すると、そのマップごとに、トライブに入っているキャラが出ます。' : ''}</p>` + ms.map(m => card(m, list.filter(c => inTribe(c, m)))).join('') + card('アップロード中のキャラ', ups, true, 'なし') + (rest.length ? card(ms.length ? '上のマップのトライブに入っていないキャラ' : 'キャラ', rest, true) : '') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
+      ${sortBtn('chars', chars.length)}${chars.length ? `<p class="small">${ms.length ? '拠点を登録したマップごとに、トライブに入っているキャラが出ます。' : '拠点を登録すると、そのマップごとに、トライブに入っているキャラが出ます。'}</p>` + ms.map(m => card(m, list.filter(c => inTribe(c, m)))).join('') + card('アップロード中のキャラ', ups, true, 'なし') + (rest.length ? card(ms.length ? '上のマップのトライブに入っていないキャラ' : 'キャラ', rest, true) : '') : '<div class="empty">キャラはまだ登録されていません。</div>'}`;
     return;
   }
   const tribe = MAPS.filter(m => c.maps[m] > 0), ex = CAP_EXTRAS.filter(([k]) => c.bosses[k] > 0).map(e => e[1]), byMap = {};
@@ -894,7 +902,6 @@ $('#charView').addEventListener('click', e => {
   if ('boss' in d && c) bossForm(c);
 });
 function charForm(c) {
-  if (!personalId()) { info('登録できません', 'データをまだ読みこめていません。電波のよい所で開き直してください。'); return; }
   const ms = MAPS.filter(m => m !== 'その他'), bosses = {};   // 新しく登録するときは、ボスもいっしょに入れられる
   openModal(`<h2>${c ? 'キャラを変える' : 'キャラを登録'}</h2><form id="cf"><div class="form"><label class="wide">キャラの名前<input name="nm" maxlength="30" value="${esc(c?.name)}" placeholder="例：あさの"></label>
       <label class="wide">いまどこ？<select name="up"><option value="">マップにいる</option><option value="1"${c?.uploaded ? ' selected' : ''}>アップロード中</option></select></label></div>
@@ -905,13 +912,13 @@ function charForm(c) {
   box => {
     const f = box.querySelector('#cf'); if (!c) bossMount(box, bosses);
     f.up.addEventListener('change', () => box.querySelector('#cMap').hidden = !!f.up.value);
-    box.querySelector('#cDel')?.addEventListener('click', () => askDelete(`キャラ「${c.name}」を削除します。`, async () => { await deleteDoc(charRef(c.id)); openChar = null; }));
+    box.querySelector('#cDel')?.addEventListener('click', () => askDelete(`キャラ「${c.name}」を削除します。`, () => { change(d => drop(d, 'chars', v => v.id === c.id)); openChar = null; }));
     modalSave(box, async () => {
       const name = f.nm.value.trim().slice(0, 30), up = !!f.up.value; if (!name) return 'キャラの名前を入れてください。';
-      const x = { name, uploaded: up, map: up ? '' : f.map.value, server: up ? '' : f.server.value.trim().slice(0, 10), by: me?.nick || store.get('ak.nick') || 'わたし', byUid: uid,
+      const x = { name, uploaded: up, map: up ? '' : f.map.value, server: up ? '' : f.server.value.trim().slice(0, 10), at: now(),
         maps: Object.fromEntries(ms.map((m, i) => [m, f['t' + i].checked ? c?.maps[m] || 1 : 0]).filter(([, v]) => v)) };
       const beaten = Object.fromEntries(Object.entries(bosses).filter(([, v]) => v)); if (!c && Object.keys(beaten).length) x.bosses = beaten;
-      await (c ? updateDoc(charRef(c.id), x) : setDoc(charRef(newId()), x));
+      change(d => c ? edit(d, 'chars', c.id, x) : put(d, 'chars', { id: newId(), bosses: {}, ...x }));
     });
   });
 }
@@ -935,160 +942,22 @@ function bossForm(c) {
   const bosses = { ...c.bosses };
   openModal(`<h2>${esc(c.name)} のボス</h2>${bossFields(c, bosses)}${saveBtns('保存')}`, box => {
     bossMount(box, bosses);
-    modalSave(box, async () => { await updateDoc(charRef(c.id), { bosses }); });
+    modalSave(box, async () => { change(d => edit(d, 'chars', c.id, { bosses: nums(bosses), at: now() })); });
   });
 }
 
-/* ---------- Googleアカウント（PCとスマホで同じデータを使う） ---------- */
-const googleOf = u => u?.providerData.find(p => p.providerId === 'google.com');
-function renderAccount() {
-  const g = googleOf(auth.currentUser);
-  $('#accText').textContent = g ? `${g.email || 'Googleアカウント'} とつながっています。ほかの端末でも同じGoogleアカウントでログインすると、同じデータが使えます。`
-    : 'Googleでログインすると、PCとスマホで同じデータが使えます。今のデータはそのまま残ります。ログインしなくても、今までどおり使えます。';
-  $('#gLogin').hidden = !!g; $('#gLogout').hidden = !g;
-  $('#gLogin').disabled = popupState === 'loading'; $('#gLogin').textContent = popupState === 'loading' ? 'ログインの準備中…' : 'Googleでログイン';
-}
-// ログインの小窓の準備。押してから準備すると、Safariが小窓を止めてしまうので、先にしておく
-let popupState = '';
-async function warmPopup() {
-  if (popupState) return; popupState = 'loading'; renderAccount();
-  try { await popupBox._initialize(auth); popupState = 'ready'; } catch (e) { popupState = ''; }   // 失敗しても、押したときにもう一度準備する
-  renderAccount();
-}
-async function switchAccount(fn) {
-  switching = true; stopListening();
-  try { await fn(); } finally { nav.replaceState(null, ''); location.reload(); }
-}
-// 別の端末で使っているGoogleアカウントへ切りかえる。この端末の記録は、先にそのアカウントへ写す
-function askMerge(cred) {
-  openModal(`<h2>別の端末のデータに切りかえます</h2><p>このGoogleアカウントは、別の端末で使われています。この端末に記録があれば、そのアカウントに足してから切りかえます。</p>
-    <p class="small">両方の端末に同じ拠点を登録していると2つ並ぶので、いらないほうを消してください。</p>
-    <p class="err" id="mErr"></p><div class="mbtn"><button data-close>やめる</button><button class="pri" id="go">まとめて切りかえる</button></div>`,
-  box => box.querySelector('#go').addEventListener('click', async ev => {
-    const go = ev.currentTarget, err = box.querySelector('#mErr'); if (go.disabled) return;
-    if (!online()) { err.textContent = 'オフラインのため切りかえられません。'; return; }
-    go.disabled = true; err.textContent = 'まとめています…（画面を閉じないでください）';
-    try {
-      await loadMyTeams(); if (!teamsLoaded) throw { code: 'unavailable' };
-      const app2 = initializeApp(CONFIG, 'google-' + Date.now()), auth2 = initializeAuth(app2, { persistence: inMemoryPersistence });
-      const u2 = (await signInWithCredential(auth2, cred)).user;
-      await mergeInto(getFirestore(app2), u2.uid);
-      await switchAccount(() => updateCurrentUser(auth, u2));
-    } catch (e) { err.textContent = `切りかえられませんでした。この端末の記録はそのままです。${errText(e)}`; go.disabled = false; }
-  }));
-}
-// 今の uid の記録を uid2 に写す。途中で失敗しても、もう一度やれば続きから（写したものは同じIDなので二重にならない）
-async function mergeInto(db2, uid2) {
-  const list = async (d, ...p) => (await getDocsFromServer(collection(d, ...p))).docs;
-  const teams2 = (await list(db2, 'users', uid2, 'teams')).map(d => ({ id: d.id, ...d.data() }));
-  let pid = teams2.find(t => t.personal)?.id;
-  const nick0 = store.get('ak.nick') || 'わたし', left = [];
-  if (!pid) {
-    pid = newId(); const b = writeBatch(db2);
-    b.set(doc(db2, 'teams', pid), { name: '個人の管理', code: newCode(), personal: true, createdBy: uid2, createdAt: serverTimestamp(), presets: DEF_PRESETS });
-    b.set(doc(db2, 'teams', pid, 'members', uid2), { nick: nick0, role: 'admin', code: 'PERSONAL', joinedAt: serverTimestamp() });
-    b.set(doc(db2, 'users', uid2, 'teams', pid), { name: '個人の管理', personal: true, joinedAt: serverTimestamp() });
-    await b.commit();
-  }
-  for (const t of myTeams) {
-    if (t.personal) {
-      for (const c of ['bases', 'timers', 'gens', 'chars']) {
-        const have = new Set((await list(db2, 'teams', pid, c)).map(d => d.id));
-        const add = (await list(db, 'teams', t.id, c)).filter(d => !have.has(d.id));
-        for (let i = 0; i < add.length; i += 200) {
-          const b = writeBatch(db2);
-          for (const d of add.slice(i, i + 200)) {
-            const x = d.data();
-            if (c === 'bases') { x.createdBy = uid2; if ('petsByUid' in x) x.petsByUid = uid2; } else x.byUid = uid2;
-            if (c === 'timers' || c === 'gens') { x.rev = 0; x.last = null; }
-            b.set(doc(db2, 'teams', pid, c, d.id), x);
-          }
-          await b.commit();
-        }
-      }
-      continue;
-    }
-    let td, ms;
-    try { td = (await getDocFromServer(doc(db, 'teams', t.id))).data(); ms = await list(db, 'teams', t.id, 'members'); }
-    catch (e) { if (e?.code?.includes('permission')) continue; throw e; }   // もう抜けているチーム
-    const m1 = ms.find(m => m.id === uid)?.data(), m2 = ms.find(m => m.id === uid2)?.data(); if (!td || !m1) continue;
-    const b = writeBatch(db2), T = (...p) => doc(db, 'teams', t.id, ...p), L = td.leader || td.createdBy;
-    if (!m2) b.set(doc(db2, 'teams', t.id, 'members', uid2), { nick: m1.nick, role: 'member', code: td.code, joinedAt: serverTimestamp() });
-    b.set(doc(db2, 'users', uid2, 'teams', t.id), { name: td.name, joinedAt: serverTimestamp() });
-    await b.commit();
-    if (m1.role === 'admin' && m2?.role !== 'admin' && L !== uid2) await updateDoc(T('members', uid2), { role: 'admin' });
-    if (L === uid) await updateDoc(T(), { leader: uid2 });
-    left.push(t.id);
-  }
-  // 全部写せてから、前の自分をチームから外す（名前が2つ並ばないように）
-  for (const id of left) await deleteDoc(doc(db, 'teams', id, 'members', uid)).catch(() => {});
-}
-let accBusy = false;
-$('#gLogin').addEventListener('click', async () => {
-  if (accBusy) return; accBusy = true; $('#accErr').textContent = '';
-  const provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
-  try {
-    await linkWithPopup(auth.currentUser, provider);   // uid は変わらないので、データもそのまま
-    renderAccount(); info('ログインしました', 'ほかの端末でも、同じGoogleアカウントでログインしてください。');
-  } catch (e) {
-    const c = e?.code || '';
-    if (c === 'auth/credential-already-in-use') {
-      const cred = GoogleAuthProvider.credentialFromError(e);
-      askMerge(cred);
-    } else if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') { /* 自分で閉じた */ }
-    else $('#accErr').textContent = c === 'auth/popup-blocked' ? 'ログインの小窓がブラウザに止められました。ポップアップを許可して、もう一度押してください。' : `ログインできませんでした：${errText(e)}`;
-  } finally { accBusy = false; }
-});
-$('#gLogout').addEventListener('click', () => openModal('<h2>ログアウト</h2><p>この端末からログアウトします。データは消えません。もう一度同じGoogleアカウントでログインすると、また使えます。</p><div class="mbtn"><button data-close>やめる</button><button class="danger" id="go">ログアウト</button></div>',
-  box => box.querySelector('#go').addEventListener('click', () => switchAccount(() => signOut(auth)))));
-
-/* ---------- 設定 ---------- */
-function renderSettings() {
-  renderAccount();
-  if (!$('#fuelList').contains(document.activeElement)) renderFuels();
-  $('#presetList').innerHTML = presets().map((p, i) => `<div class="trow"><span>${esc(p.label)}</span><label class="row">${isAdmin() ? `<input type="number" min="0.1" max="60" step="0.5" data-pi="${i}" value="${p.d}" class="w90">` : `<b class="num">${p.d}</b>`}日</label></div>`).join('');
-}
-function renderFuels() {
-  $('#fuelNote').textContent = '（分で入れます）';
-  $('#fuelList').innerHTML = fuels().map((f, i) => `<div class="trow"><span>${esc(f.label)}</span><label class="row">${isAdmin() ? `<input type="number" min="0.01" step="0.01" data-fi="${i}" value="${Math.round(f.sec / 60 * 100) / 100}" class="w90">分` : `<b class="num">${secText(f.sec)}</b>`}</label></div>`).join('');
-}
-$('#fuelList').addEventListener('change', async e => {
-  const i = e.target.dataset.fi; if (i == null) return; const m = parseFloat(e.target.value);
-  if (!(m > 0 && m <= 100000)) return;
-  const fs = fuels().map(f => ({ ...f })); fs[i].sec = Math.round(m * 60);
-  try { await updateDoc(doc(db, 'teams', tid), { fuels: fs }); } catch (err) { info('保存できませんでした', errText(err)); }
-});
-$('#presetList').addEventListener('change', async e => {
-  const i = e.target.dataset.pi; if (i == null) return; const v = parseFloat(e.target.value);
-  if (!(v > 0 && v <= 60)) return;
-  const ps = presets().map(p => ({ ...p })); ps[i].d = v;
-  try { await updateDoc(doc(db, 'teams', tid), { presets: ps }); } catch (err) { info('保存できませんでした', errText(err)); }
-});
-$('#bkCopy').addEventListener('click', async () => {
-  const j = JSON.stringify({ exportedAt: new Date(now()).toISOString(), team: { name: team?.name }, bases, timers, gens, chars }, null, 1);
-  $('#bk').value = j;
-  try { await navigator.clipboard.writeText(j); $('#bkCopy').textContent = 'コピーしました'; } catch (e) { $('#bk').select(); $('#bkCopy').textContent = '上の文字を選んでコピーしてください'; }
-});
-
 /* ---------- 全体描画 ---------- */
-function renderSync() {
-  $('#net').textContent = online() ? `● 同期 ${lastSync ? fmtDate(lastSync) : '中…'}` : '● オフライン（更新できません）';
-  $('#topOff').hidden = online();
-  $('#net').style.color = online() ? 'var(--ok)' : 'var(--bad)';
-}
 function render() {
-  if (!tid) return;
+  if (!data) return;
   $('#topbar').hidden = view === 'home'; $('#homeHead').hidden = view !== 'home';
   $('#topTitle').textContent = view === 'bases' ? (openMap || '拠点一覧') : view === 'chars' ? (openChar ? 'キャラクター' : 'キャラ一覧') : '設定';
-  renderSync();
   const fm = $('#fMap').value;
   $('#fMap').innerHTML = '<option value="">すべてのマップ</option>' + [...new Set(bases.map(b => b.map))].map(m => `<option${m === fm ? ' selected' : ''}>${esc(m)}</option>`).join('');
   if (view === 'bases') renderBases();
-  if (view === 'settings') renderSettings();
+  renderKeep();
   if (view === 'home') renderHome();
   if (view === 'chars') renderChars();
 }
-addEventListener('online', () => { renderSync(); render(); });
-addEventListener('offline', () => { renderSync(); render(); });
 setInterval(() => { if ((view === 'bases' || view === 'home') && !$('#modal').classList.contains('on')) render(); }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+boot();

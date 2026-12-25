@@ -172,6 +172,8 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 .chk input{width:34px;height:34px;min-height:0;flex:none;margin-top:2px}
 .mbtn{display:flex;gap:8px;justify-content:space-between;margin-top:14px}
 .err{color:#ffa3b8;font-size:14px;min-height:1em}
+.risk{background:#4d3d1c;border:1.5px solid var(--warn);border-radius:18px;padding:14px 16px;margin:0 0 14px}.risk b{color:var(--warn)}.risk p{margin:6px 0;font-size:14px}
+.steps{padding-left:1.4em;margin:6px 0 12px}.steps li{margin:8px 0}button:disabled{opacity:.45}
 </style>
 </head>
 <body>
@@ -182,19 +184,21 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
   <svg width="48" height="48" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#40284f" stroke="#ff9ccb" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#ff9ccb" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
   <h1>開けませんでした</h1>
   <p class="err" id="gErr"></p>
-  <button class="pri full" id="gReload">開き直す</button>
+  <button class="pri full" id="gReload">もう一度ためす</button>
+  <button class="full" id="gRestore" hidden>控えから戻す</button>
+  <button class="full" id="gGoogle" hidden>Googleの記録を読みこむ</button>
+  <button class="full" id="gEmpty" hidden>何もない状態で始める</button>
 </section>
 
 <!-- アプリ本体 -->
 <div id="appView" hidden>
-<div class="topbar" id="topbar" hidden><button id="back">‹ 戻る</button><b id="topTitle"></b><span id="topOff" hidden>● オフライン</span></div>
+<div class="topbar" id="topbar" hidden><button id="back">‹ 戻る</button><b id="topTitle"></b></div>
 <header id="homeHead">
   <div class="top">
     <div class="brand">
       <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#40284f" stroke="#ff9ccb" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#ff9ccb" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
       <b style="color:var(--acc)">ARK Keeper</b>
     </div>
-    <div class="small"><span id="net"></span></div>
   </div>
   <p class="notice">アプリで更新を押しても、ARK本体のタイマーは更新されません。必ずゲーム内で更新してから記録してください。</p>
 </header>
@@ -208,6 +212,8 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 
 <main>
 <section id="v-home">
+  <div class="risk" hidden><b>このままだと、記録が消えることがあります</b><p>Safariで開いたままだと、7日間さわらないと、記録が消えてしまいます。ホーム画面に追加すると防げます。</p><button class="full riskGo">やり方を見る</button></div>
+  <div class="panel" id="homeEmpty" hidden><b>前に使っていた記録がある人へ</b><p class="small">機種変更をした人や、ホーム画面に追加したばかりの人は、ここから読みこめます。はじめての人は、下の「拠点一覧を開く」から登録してください。</p><button class="full" id="heBack">控えから戻す</button><button class="full" id="heGoogle">前のGoogleの記録を読みこむ</button></div>
   <div class="panel tap" id="tapBases" style="border-color:var(--acc)"><h2 style="color:var(--acc)">拠点管理<span class="go" aria-hidden="true"></span></h2><div id="homeBases"></div><button class="pri full" id="openBases">拠点一覧を開く ›</button></div>
   <div class="panel tap" id="tapChars" style="border-color:var(--warn)"><h2 style="color:var(--warn)">キャラクター管理<span class="go" aria-hidden="true"></span></h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ一覧を開く ›</button></div>
 </section>
@@ -226,27 +232,21 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 </section>
 
 <section id="v-settings" hidden>
+  <div class="risk" hidden><b>このままだと、記録が消えることがあります</b><p>Safariで開いたままだと、7日間さわらないと、記録が消えてしまいます。ホーム画面に追加すると防げます。</p><button class="full riskGo">やり方を見る</button></div>
   <div class="panel">
-    <h2>Googleアカウント</h2>
-    <p class="small" style="margin:0 0 8px" id="accText"></p>
-    <div class="row"><button class="pri" id="gLogin">Googleでログイン</button><button id="gLogout" hidden>ログアウト</button></div>
-    <p class="err" id="accErr"></p>
+    <h2>機種変更・控え</h2>
+    <p class="small" style="margin:0 0 8px">記録は、この端末の中だけに保存しています。機種変更をするときや、記録が消えたときのために、ときどき控えを保存してください。</p>
+    <p class="small" style="margin:0 0 8px" id="bkInfo"></p>
+    <button class="pri full" id="bkSave">控えを保存</button>
+    <button class="full" id="bkBack">控えから戻す</button>
+    <button class="full" id="bkUndo" hidden>入れかえる前に戻す</button>
+    <button class="full" id="bkMove">機種変更のしかた</button>
+    <button class="full" id="bkCopy">控えを文字でコピー</button>
   </div>
   <div class="panel">
-    <h2>消滅期間のプリセット</h2>
-    <p class="small" style="margin:0 0 8px">公式サーバーの仕様変更に合わせて変えられます。ゲーム内の表示を優先してください。</p>
-    <div id="presetList"></div>
-  </div>
-  <div class="panel">
-    <h2>燃料の時間（1個あたり）</h2>
-    <p class="small" style="margin:0 0 8px">ゲームのアップデートで燃え方が変わったら直してください。<span id="fuelNote"></span></p>
-    <div id="fuelList"></div>
-  </div>
-  <div class="panel">
-    <h2>バックアップ</h2>
-    <p class="small" style="margin:0 0 8px">今のデータを文字にしてコピーできます。メモ帳などに貼って保存してください。</p>
-    <textarea id="bk" rows="4" aria-label="バックアップ"></textarea>
-    <div class="row" style="margin-top:8px"><button id="bkCopy">データをコピー</button></div>
+    <h2>前の版を使っていた人へ</h2>
+    <p class="small" style="margin:0 0 8px">前の版でGoogleにログインして使っていた記録を、この端末に一度だけ読みこめます。もう記録が出ている人は、押さなくて大丈夫です。</p>
+    <button class="full" id="bkGoogle">前のGoogleの記録を読みこむ</button>
   </div>
   <p class="small">ARK Keeper はゲーム内のタイマーを手で記録する非公式の補助ツールです。ゲーム内での消滅を防ぐことを保証するものではありません。Studio Wildcard とは関係ありません。</p>
 </section>
@@ -256,6 +256,6 @@ input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc)
 
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box" tabindex="-1"></div></div>
 <noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
-<script type="module" src="app.js?v=20261225o"></script>
+<script type="module" src="app.js?v=20261225p"></script>
 </body>
 </html>
