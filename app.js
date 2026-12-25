@@ -566,7 +566,7 @@ function baseCard(b, t0) {
   const tRows = ts.map(t => {
     const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
     return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>
-      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div></div></div>`;
+      <div class="rbox">${ring(pctOf(ms, t.durMin * MIN), ms)}<div><div class="rem num">${remHTML(ms)}</div><div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}${t.type !== 'dino' && canSwap() ? `<button data-mat="${esc(t.id)}">建材変更</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
@@ -593,6 +593,7 @@ $('#baseList').addEventListener('click', e => {
   if (d.map) { openMap = d.map; render(); scrollTo(0, 0); }
   if (d.ed) { editing.has(d.ed) ? editing.delete(d.ed) : editing.add(d.ed); render(); }
   if (d.man) manualInput(d.man);
+  if (d.mat) changeMat(d.mat);
   if (d.all) { const ts = baseTimers(d.all), all = ts.every(t => sel.has(t.id)); ts.forEach(t => all ? sel.delete(t.id) : sel.add(t.id)); render(); }
   if (d.upsel) {
     const ids = baseTimers(d.upsel).filter(t => sel.has(t.id)).map(t => t.id);
@@ -707,6 +708,41 @@ function addTimerForm(bid) {
       const p = ps.find(x => x.k === f.p.value), n = k => Math.max(0, parseInt(f[k].value) || 0), dur = n('d') * 1440 + n('h') * 60 + n('m');
       if (dur <= 0 || dur > 60 * 1440) return '期間は1分以上60日以内にしてください。';
       await setDoc(doc(db, 'teams', tid, 'timers', newId()), { ...timerDoc(bid, p, f.l.value.trim().slice(0, 40)), durMin: dur, expiresAt: now() + dur * MIN });
+    });
+  });
+}
+// 建材を変える（木造→石など）。日数（durMin）はルールで書きかえられないので、前のタイマーを消して新しい建材で作り直す（1回で保存）
+const canSwap = () => canAdd() && canDel();
+const buildPresets = () => presets().filter(p => p.k !== 'custom' && p.type !== 'dino');
+function changeMat(id) {
+  const t = timerOf(id); if (!t) return; const seenRev = t.rev, ps = buildPresets();
+  const cur = ps.find(p => p.label === t.label), named = !presets().some(p => p.label === t.label);   // 自分でつけた名前は残す
+  openModal(`<h2>建材を変える</h2><p class="small" style="margin-top:0">${esc(where(baseOf(t.baseId)))}<br>いま：<b>${esc(t.label)}</b>（残り ${remTxt(t.expiresAt - now())}）</p><form id="cf">
+    <h3 class="sub2">新しい建材</h3>
+    <div class="mats">${ps.map(p => `<label class="chk thin"><input type="radio" name="p" value="${esc(p.k)}"${p === cur ? ' disabled' : ''}><span>${esc(p.label)}<small>${p === cur ? 'いまの建材' : p.d + '日'}</small></span></label>`).join('')}</div>
+    <h3 class="sub2">残り時間</h3>
+    <label class="chk thin"><input type="radio" name="r" value="full" checked>満タンから始める（建てかえた）</label>
+    <label class="chk thin"><input type="radio" name="r" value="keep">いまの残り時間のまま</label>
+    ${named ? `<label class="field">名前（なくてもよい）<input name="l" maxlength="40" value="${esc(t.label)}"></label>` : ''}</form>
+    <p class="num" id="mcalc" style="color:var(--acc);font-weight:700"></p>${saveBtns('変える')}`,
+  box => {
+    const f = box.querySelector('#cf'), pick = () => ps.find(p => p.k === f.p.value);
+    const minOf = p => Math.round(p.d * 1440);
+    const expOfNew = (p, t1, old) => f.r.value === 'keep' ? Math.min(old, t1 + minOf(p) * MIN) : t1 + minOf(p) * MIN;
+    const upd = () => { const p = pick(), t1 = now(); box.querySelector('#mErr').textContent = ""; box.querySelector('#mcalc').textContent = p ? `${p.label}：${remTxt(expOfNew(p, t1, t.expiresAt) - t1)}（${fmtDate(expOfNew(p, t1, t.expiresAt))} に消滅）` : ''; };
+    f.addEventListener('change', upd); f.addEventListener('submit', e => e.preventDefault());
+    modalSave(box, async () => {
+      const p = pick(); if (!p) return '新しい建材を選んでください。';
+      const nid = newId();
+      try {
+        await runTransaction(db, async tx => {
+          const ref = doc(db, 'teams', tid, 'timers', id), s = await tx.get(ref);
+          if (!s.exists() || s.data().rev !== seenRev) throw { code: 'aborted' };
+          tx.delete(ref);
+          tx.set(doc(db, 'teams', tid, 'timers', nid), { ...timerDoc(t.baseId, p, named ? f.l.value.trim().slice(0, 40) : ''), expiresAt: expOfNew(p, now(), s.data().expiresAt) });
+        });
+      } catch (err) { if (err.code === 'aborted') return '他のメンバーが先に更新しました。いったん閉じて、最新の値を見てからもう一度操作してください。'; throw err; }
+      if (sel.delete(id)) sel.add(nid);
     });
   });
 }
