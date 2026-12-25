@@ -5,26 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ARK Keeper</title>
 <meta name="description" content="ARK: Survival Ascended の建築物・恐竜の消滅タイマーを、個人やトライブで共有して管理する非公式ツール">
-<meta name="theme-color" content="#0b111a">
+<meta name="theme-color" content="#17122b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ARK Keeper">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0b111a;--panel:#121b27;--line:#22303f;--ink:#e6edf3;--sub:#8fa1b3;--acc:#2ec4b6;--ok:#3ccf7a;--warn:#f2c94c;--bad:#ff5a5a;--crit:#b3122e;--dead:#5c6773}
+:root{color-scheme:dark;--bg:#17122b;--panel:#251d42;--line:#4a3d75;--ink:#f6f1ff;--sub:#b7a9d9;--acc:#ff9ccb;--accdark:#40284f;--field:#1b1533;--btn:#3b2f63;--ok:#5ff0c0;--warn:#ffd25e;--bad:#ff9a5c;--crit:#ff5a72;--dead:#9a8cbf}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
-.num{font-family:"Chakra Petch","Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "M PLUS Rounded 1c","Hiragino Maru Gothic ProN",system-ui,sans-serif;font-weight:500;overflow-x:clip}
+b,h1,h2,h3{font-weight:800}
+.num{font-variant-numeric:tabular-nums}
 button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
-button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#182433;padding:0 16px;cursor:pointer}
+button{min-height:44px;border-radius:14px;border:1px solid transparent;font-weight:700;background:#3b2f63;padding:0 16px;cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-button.pri{background:var(--acc);color:#04201d;border-color:var(--acc);font-weight:700}
-button.danger{background:transparent;border-color:#6b2a33;color:#ff9b9b}
+button:not(.pri):not(.danger){color:var(--ink)}
+button.pri{background:var(--acc);color:#3a0f2c;border-color:var(--acc);font-weight:700}
+button.danger{background:transparent;border-color:#8a3a55;color:#ffa3b8}
 button:disabled{opacity:.4;cursor:not-allowed}
-input,select,textarea{background:#0e1621;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+input,select,textarea{background:#1b1533;border:1px solid var(--line);border-radius:14px;padding:10px 12px;min-height:44px;width:100%}
 .small{font-size:13px;color:var(--sub)}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .w90{width:90px}
@@ -40,17 +42,17 @@ header{padding:16px max(4vw,16px) 8px;max-width:1240px;margin:0 auto}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
 .brand{display:flex;align-items:center;gap:10px}
 .brand b{font-size:20px}
-#teamSel{width:auto;min-width:220px;font-weight:700;background:#14303a;border-color:var(--acc)}
-body.personal #teamSel{background:#2a2414;border-color:#8a7232}
+#teamSel{width:auto;min-width:220px;font-weight:700;background:#40284f;border-color:var(--acc)}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
-.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
-.stat b{display:block;font-size:26px;line-height:1.1}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px 12px}
+.stat b{display:block;font-size:34px;line-height:1.1}
 .stat span{font-size:13px;color:var(--sub)}
-.notice{margin:10px 0 0;font-size:14px;color:#ffd9a0;background:#2a1f0e;border:1px solid #5a4219;border-radius:10px;padding:8px 12px}
+.notice{margin:10px 0 0;font-size:13px;line-height:1.5;text-wrap:balance;color:#ffe0a3;background:#33264f;border:1px solid #5a4a7c;border-radius:14px;padding:8px 12px}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:4px;justify-content:center;background:var(--panel);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 nav button{flex:1 1 0;max-width:180px;background:transparent;padding:0 2px;font-size:14px;white-space:nowrap}
 nav button:first-child{flex-grow:1.5}
-nav button[aria-current=true]{background:#14303a;border-color:var(--acc);color:var(--acc);font-weight:700}
+nav button:not(.pri):not(.danger){color:var(--sub)}
+nav button[aria-current=true]:not(.pri):not(.danger){background:#40284f;color:var(--acc)}
 body.personal .teamonly{display:none!important}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}#teamSel{min-width:0;width:100%}}
 
@@ -59,36 +61,45 @@ main{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) calc(90px + env(s
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}
 .bar select{width:auto;flex:1 1 160px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:14px;padding:14px;display:grid;gap:8px}
+.card{background:var(--panel);border:1.5px solid var(--c);border-radius:18px;padding:14px;display:grid;gap:8px}
 .card.sel{outline:2px solid var(--acc)}
-.chead{display:flex;gap:10px;align-items:flex-start}
+.chead{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
+.ic{flex:none;width:26px;height:26px;color:var(--c)}.chead .ic{width:40px;height:40px}
 .chead svg{flex:none}
-.chead h3{margin:0;font-size:17px;line-height:1.3}
+.chead h3{margin:0;font-size:20px;line-height:1.3}
 .where{font-size:13px;color:var(--sub)}
-.badge{margin-left:auto;flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--c);color:#0b111a;white-space:nowrap}
-.badge.crit{color:#fff}
-.remain{font-size:34px;font-weight:700;line-height:1.1;color:var(--c);white-space:nowrap}
-.remain small{font-size:15px;color:var(--sub);font-weight:500;margin:0 6px 0 2px}
-.prog{height:8px;background:#0e1621;border-radius:99px;overflow:hidden}
-.prog i{display:block;height:100%;background:var(--c)}
+.badge{margin-left:auto;flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--c);color:#17122b;white-space:nowrap}
+/* 残り時間：いちばん大きい単位を特大、次を中、単位の字は小さく */
+.remain,.rem{font-weight:800;line-height:1.1;color:var(--c);white-space:nowrap;display:flex;align-items:baseline;gap:2px}
+.remain{--s:58px}.rem{--s:48px}.mapcard .rem{--s:40px}
+.remain b,.rem b{font-size:calc(var(--s)*.58);line-height:1}.remain b.top,.rem b.top{font-size:var(--s)}
+.remain small,.rem small{font-size:max(13px,calc(var(--s)*.34));margin-right:6px;font-weight:800}
+.remain .over,.rem .over{font-size:calc(var(--s)*.62);line-height:1.3}
+/* ゲージ：16ますのうち、残っている分だけ光る */
+.gauge{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px;height:20px;padding:0 4px;margin:4px 0}
+.gauge i{border-radius:4px;transform:skewX(-18deg);background:#c7b2ff2b}
+.gauge i.on{background:var(--c);box-shadow:0 0 10px -1px var(--c)}.gauge i.half{opacity:.55}
+.when{font-size:13px;line-height:1.45;color:var(--sub);flex:1 1 150px}.when.wide{flex-basis:100%}.when b{font-size:17px;color:var(--ink)}
 .meta{font-size:13px;color:var(--sub);display:grid;gap:2px}
 .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .acts label{display:flex;align-items:center;gap:6px;font-size:14px;margin-right:auto;min-height:44px}
-.acts input[type=checkbox]{width:22px;height:22px;min-height:0}
+.acts input[type=checkbox]{width:32px;height:32px;min-height:0}
 .empty{text-align:center;color:var(--sub);padding:40px 16px;border:1px dashed var(--line);border-radius:14px}
-.bulk{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));margin-top:14px;display:none;gap:10px;align-items:center;justify-content:space-between;background:#14303a;border:1px solid var(--acc);border-radius:14px;padding:10px 14px;flex-wrap:wrap}
+.bulk{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));margin-top:14px;display:none;gap:10px;align-items:center;justify-content:space-between;background:#40284f;border:1px solid var(--acc);border-radius:14px;padding:10px 14px;flex-wrap:wrap}
 .bulk.on{display:flex}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
-.brow{background:#0e1621;border-radius:10px;padding:10px 12px;margin:8px 0;border-left:6px solid var(--c,var(--line))}
-.brow .t{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
-.brow .rem{font-size:22px;font-weight:700;color:var(--c)}
-.patrol{color:var(--ink);font-size:14px;margin-top:4px}
-.mat{background:#0e1621;border-radius:10px;padding:8px 12px;margin:6px 0}
+.brow{background:#1b1533;border-radius:16px;padding:12px;margin:10px 0}
+.brow .t{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.row>[data-all],.row>[data-upsel]{padding:0 10px;font-size:15px}
+.brow .t b{font-size:19px;display:inline-flex;align-items:center;gap:8px}
+.patrol{color:var(--sub);font-size:14px;margin-top:2px}
+.srv{font-size:15px;color:var(--sub);font-weight:700;line-height:1.3}.panel h2.bname{font-size:28px;line-height:1.25;margin:0}
+.mat{background:#1b1533;border-radius:14px;padding:8px 12px;margin:6px 0}
 .mat .left{display:flex;gap:8px;align-items:center;font-weight:700}
 .mat .dur2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
 .sub2{font-size:17px;margin:16px 0 4px;color:var(--ink)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
-.panel h2{margin:0 0 4px;font-size:20px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
+.panel h2{margin:0 0 4px;font-size:22px}
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;align-items:end}
 .form label,.field{display:grid;gap:4px;font-size:14px;color:var(--sub)}
 .form .wide{grid-column:1/-1}
@@ -98,10 +109,10 @@ main{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) calc(90px + env(s
 .dur{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .dur label{display:grid;gap:4px;font-size:14px;color:var(--sub)}
 .hist{display:grid;gap:8px}
-.hrow{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:4px;font-size:14px}
+.hrow{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;display:grid;gap:4px;font-size:14px}
 .hrow .k{font-weight:700}
 .kind{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);margin-right:6px}
-.pets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:#0e1621;border-radius:10px;padding:8px 12px;margin:6px 0}
+.pets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:#1b1533;border-radius:14px;padding:8px 12px;margin:6px 0}
 details.map{margin-bottom:14px}details.map>summary{cursor:pointer;font-size:20px;font-weight:700;padding:8px 0;list-style-position:inside}
 .done{opacity:.6}
 .codebox{font-size:34px;font-weight:700;letter-spacing:.12em;color:var(--acc)}
@@ -113,18 +124,21 @@ button.full{width:100%;margin:6px 0}
 button.grow{flex:1}
 .box:focus{outline:none}
 .acts.end{justify-content:flex-end;margin-top:6px}
-.brow.sel{background:#14303a}
+.brow.sel{background:#40284f}
 .pick{display:flex;gap:10px;align-items:center;min-height:44px;flex:1;cursor:pointer}
-.pick input,.chk.thin input{width:26px;height:26px;min-height:0;flex:none;margin:0}
-.chk.thin{align-items:center;background:#182433;margin:6px 0;padding:10px 12px;cursor:pointer}
-.chk.thin:has(input:checked){background:#14303a;color:var(--acc)}
-.mapcard{display:grid;gap:4px;width:100%;text-align:left;background:var(--panel);border-left:6px solid var(--c);border-radius:14px;padding:14px;margin-bottom:12px}
-.mapcard .mt{display:flex;gap:8px;align-items:center}.mapcard .mt>b{flex:1;font-size:20px;color:var(--acc)}
+input[type=checkbox]{-webkit-appearance:none;appearance:none;padding:0;border:2px solid var(--sub);border-radius:28%;background:#f4efff center/72% no-repeat;cursor:pointer}
+input[type=checkbox]:checked{border-color:var(--acc);background-color:var(--acc);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 13l6 6L20 6' fill='none' stroke='%233a0f2c' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.pick input,.chk.thin input{width:36px;height:36px;min-height:0;flex:none;margin:0}
+.chk.thin{align-items:center;background:#3b2f63;margin:6px 0;padding:10px 12px;cursor:pointer}
+.chk.thin:has(input:checked){background:#40284f;color:var(--acc)}
+.mapcard{display:grid;gap:4px;width:100%;text-align:left;background:var(--panel);border:1.5px solid var(--c);border-radius:18px;padding:14px;margin-bottom:12px}
+.mapcard .mt{display:flex;gap:8px;align-items:center}.mapcard .mt>b{flex:1;font-size:24px;line-height:1.25;color:var(--acc)}
 .arrow{font-size:24px;line-height:1;color:var(--sub)}
-.cmark{flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--warn);color:#0b111a}
+.cmark{flex:none;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--warn);color:#17122b}
 .chere{color:var(--warn)}
-.mapname{font-size:20px;color:var(--acc);margin:0 0 8px}
-.line{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;background:#0e1621;margin:6px 0;padding:8px 12px}
+.mapname{font-size:30px;line-height:1.2;color:var(--acc);margin:0 0 10px}.mapname small{font-size:15px;color:var(--sub);margin-left:6px}
+.count b{font-size:32px;line-height:1.2;margin:0 3px}.count.sm b{font-size:26px}
+.line{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;background:#1b1533;margin:6px 0;padding:8px 12px}
 .step{display:flex;gap:8px;align-items:center;margin:4px 0 8px}.step>button{font-size:22px;width:56px;flex:none;padding:0}
 .step label{display:flex;gap:6px;align-items:center;flex:1}.step input{text-align:center}
 .boss{display:grid;gap:4px;align-items:center;margin-top:8px;font-size:14px}
@@ -133,15 +147,15 @@ button.grow{flex:1}
 /* モーダル */
 .modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
 .modal.on{display:flex}
-.box{background:#101925;border:1px solid var(--line);border-radius:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:18px}
+.box{background:#1f1838;border:1px solid var(--line);border-radius:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:18px}
 .box h2{margin:0 0 10px;font-size:20px}
 .kv{display:grid;grid-template-columns:8em 1fr;gap:4px 10px;font-size:15px;margin:0 0 12px}
 .kv dt{color:var(--sub)}.kv dd{margin:0}
 .ulist{padding-left:1.2em;margin:0;display:grid;gap:8px}
-.chk{display:flex;gap:10px;align-items:flex-start;background:#14303a;border-radius:10px;padding:12px;margin:12px 0;font-weight:700}
-.chk input{width:24px;height:24px;min-height:0;flex:none;margin-top:2px}
+.chk{display:flex;gap:10px;align-items:flex-start;background:#40284f;border-radius:14px;padding:12px;margin:12px 0;font-weight:700}
+.chk input{width:34px;height:34px;min-height:0;flex:none;margin-top:2px}
 .mbtn{display:flex;gap:8px;justify-content:space-between;margin-top:14px}
-.err{color:#ff9b9b;font-size:14px;min-height:1em}
+.err{color:#ffa3b8;font-size:14px;min-height:1em}
 </style>
 </head>
 <body>
@@ -149,7 +163,7 @@ button.grow{flex:1}
 <p id="loading" class="small" style="text-align:center;padding:48px 16px">読み込み中…</p>
 <!-- 参加・作成画面 -->
 <section class="gate" id="gate" hidden>
-  <svg width="48" height="48" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#14303a" stroke="#2ec4b6" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#2ec4b6" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+  <svg width="48" height="48" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#40284f" stroke="#ff9ccb" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#ff9ccb" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
   <h1>チームに参加・作成</h1>
   <p class="small">アカウント登録やパスワードはいりません。ARKのアカウント情報も使いません。</p>
   <div class="panel"><label class="field">ニックネーム<input id="gNick" maxlength="20" placeholder="例：アサノ"></label></div>
@@ -170,8 +184,8 @@ button.grow{flex:1}
 <header>
   <div class="top">
     <div class="brand">
-      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#14303a" stroke="#2ec4b6" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#2ec4b6" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
-      <b>ARK Keeper</b>
+      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#40284f" stroke="#ff9ccb" stroke-width="2"/><path d="M20 9v11l7 5" stroke="#ff9ccb" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+      <b style="color:var(--acc)">ARK Keeper</b>
     </div>
     <select id="teamSel" aria-label="個人・チームの切り替え"></select>
     <div class="small"><b id="nickShow" style="color:var(--ink)"></b>（<span id="roleShow"></span>）　<span id="net"></span></div>
@@ -183,7 +197,7 @@ button.grow{flex:1}
     <div class="stat"><b class="num" id="sDead" style="color:var(--dead)">0</b><span>期限切れ</span></div>
     <div class="stat teamonly"><b class="num" id="sMem">0</b><span>メンバー</span></div>
   </div>
-  <p class="notice">⚠ アプリで更新を押しても、ARK本体のタイマーは更新されません。必ずゲーム内で更新してから記録してください。</p>
+  <p class="notice">アプリで更新を押しても、ARK本体のタイマーは更新されません。必ずゲーム内で更新してから記録してください。</p>
 </header>
 
 <nav aria-label="画面の切り替え">
@@ -196,8 +210,8 @@ button.grow{flex:1}
 
 <main>
 <section id="v-home">
-  <div class="panel" style="border-left:6px solid var(--acc)"><h2 style="color:var(--acc)">拠点管理</h2><div id="homeBases"></div><p class="small" style="margin:8px 0 0">押すと、その拠点の一覧が開きます。</p></div>
-  <div class="panel" style="border-left:6px solid var(--warn)"><h2 style="color:var(--warn)">キャラクター管理</h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ管理を開く ›</button></div>
+  <div class="panel" style="border-color:var(--acc)"><h2 style="color:var(--acc)">拠点管理</h2><div id="homeBases"></div><p class="small" style="margin:8px 0 0">押すと、その拠点の一覧が開きます。</p></div>
+  <div class="panel" style="border-color:var(--warn)"><h2 style="color:var(--warn)">キャラクター管理</h2><div id="homeChars"></div><button class="pri full" id="openChars">キャラ管理を開く ›</button></div>
 </section>
 
 <section id="v-chars" hidden><div id="charView"></div></section>
@@ -287,6 +301,6 @@ button.grow{flex:1}
 
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="box" tabindex="-1"></div></div>
 <noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
-<script type="module" src="app.js?v=20261219c"></script>
+<script type="module" src="app.js?v=20261225a"></script>
 </body>
 </html>

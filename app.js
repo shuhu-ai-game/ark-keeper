@@ -64,20 +64,30 @@ const pad = n => String(n).padStart(2, '0');
 const fmtDate = t => { if (t == null) return '—'; const d = new Date(t); return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const parts = ms => { ms = Math.max(0, ms); return {d:Math.floor(ms/D), h:Math.floor(ms%D/H), m:Math.floor(ms%H/MIN)}; };
 const remTxt = ms => { if (ms <= 0) return '期限切れ'; const p = parts(ms); return `${p.d}日 ${p.h}時間 ${p.m}分`; };
-const remHTML = ms => { if (ms <= 0) return '期限切れ'; const p = parts(ms); return `${p.d}<small>日</small>${p.h}<small>時間</small>${p.m}<small>分</small>`; };
+// 大小をつけて出す。いちばん大きい単位が特大。0日・0時間は出さない
+const remHTML = (ms, over = '期限切れ') => {
+  if (ms <= 0) return `<span class="over">${over}</span>`;
+  const p = parts(ms), u = [[p.d, '日'], [p.h, '時間'], [p.m, '分']], from = p.d > 0 ? 0 : p.h > 0 ? 1 : 2;
+  return u.slice(from).map(([n, t], i) => `<b${i ? '' : ' class="top"'}>${n}</b><small>${t}</small>`).join('');
+};
 const level = ms => ms <= 0 ? {c:'var(--dead)',t:'✕ 期限切れ'} : ms < 6*H ? {c:'var(--crit)',t:'‼ 緊急',crit:1}
   : ms < 24*H ? {c:'var(--bad)',t:'! 危険'} : ms < 48*H ? {c:'var(--warn)',t:'△ 注意'} : {c:'var(--ok)',t:'✓ 安全'};
+const ic = p => `<svg class="ic" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">${p}</svg>`;
 const ICON = {
-  build:'<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="5" y="14" width="26" height="17" rx="2" fill="#1d2b3a" stroke="#8fa1b3" stroke-width="2"/><path d="M3 15 18 5l15 10" fill="none" stroke="#8fa1b3" stroke-width="2.5" stroke-linejoin="round"/><rect x="15" y="21" width="6" height="10" fill="#8fa1b3"/></svg>',
-  dino:'<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M6 27c0-7 5-12 12-12h4l3-6 5 1-2 6c3 2 4 6 4 11" fill="#1d2b3a" stroke="#8fa1b3" stroke-width="2" stroke-linejoin="round"/><path d="M10 27v4M16 27v4M24 27v4M30 27v4" stroke="#8fa1b3" stroke-width="2.5" stroke-linecap="round"/><circle cx="27" cy="12" r="1.3" fill="#8fa1b3"/></svg>',
-  other:'<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="6" y="9" width="24" height="20" rx="3" fill="#1d2b3a" stroke="#8fa1b3" stroke-width="2"/><path d="M6 15h24" stroke="#8fa1b3" stroke-width="2"/></svg>'
+  build: ic('<path d="M14.200 5.400a2.600 2.600 0 0 1 3.600 0l9.600 8.900c1.400 1.300.500 3.500-1.300 3.500H25V25a2.500 2.500 0 0 1-2.500 2.500H19V21a1.500 1.500 0 0 0-1.500-1.500h-3A1.500 1.500 0 0 0 13 21v6.500H9.500A2.500 2.500 0 0 1 7 25v-7.200H5.900c-1.800 0-2.700-2.200-1.300-3.500z"/>'),
+  dino: ic('<ellipse cx="6.500" cy="14.500" rx="2.900" ry="3.700"/><ellipse cx="12.500" cy="8.500" rx="2.900" ry="3.900"/><ellipse cx="19.500" cy="8.500" rx="2.900" ry="3.900"/><ellipse cx="25.500" cy="14.500" rx="2.900" ry="3.700"/><path d="M16 15c4 0 8 5.500 8 9 0 2.500-2 3.500-4 3.200-1.500-.2-2.500-.7-4-.7s-2.500.5-4 .7c-2 .3-4-.7-4-3.200 0-3.500 4-9 8-9z"/>'),
+  other: ic('<rect x="4.500" y="7" width="23" height="6" rx="2"/><path d="M6 14.500h20V24a2.500 2.500 0 0 1-2.500 2.500h-15A2.500 2.500 0 0 1 6 24zm6.500 2.500v2h7v-2z"/>'),
+  power: ic('<path d="M18.600 4.200 8 17.200c-.7.900-.1 2.100 1 2.100h5.300L13 27c-.2 1.400 1.500 2.100 2.400 1L25 15.500c.7-.9.100-2.200-1-2.200h-4.500l1.500-8c.2-1.400-1.500-2.200-2.400-1.100z"/>')
 };
+// 残り時間のゲージ（16ます）。少しでも残っていれば1ますは光らせる
+const pctOf = (ms, total) => total > 0 ? Math.max(0, Math.min(1, ms / total)) : 0;
+const gauge = (p, label = '残り時間の割合') => `<div class="gauge" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100">${Array.from({ length: 16 }, (_, i) => { const on = p * 16 - i; return `<i${on >= 1 || (i === 0 && p > 0) ? ' class="on"' : on > 0 ? ' class="on half"' : ''}></i>`; }).join('')}</div>`;
 const TYPE = {build:'建築物', dino:'恐竜・ペット', other:'その他'};
 const KIND = {update:'更新', manual:'手動修正', undo:'取り消し', fuel:'燃料'};
 // 燃料：1個あたりの秒数（ガソリンは ARK Wiki、エレメント系はユーザーが確かめた値）
 const DEF_FUELS = [{k:'gas',label:'ガソリン',sec:3600},{k:'element',label:'エレメント',sec:18*3600},{k:'shard',label:'エレメントシャード',sec:648},{k:'red',label:'レッドエレメント',sec:22*3600},{k:'custom',label:'カスタム',sec:3600}];
 const secText = s => s >= 3600 && s % 3600 === 0 ? `${s / 3600}時間` : s >= 60 ? `${Math.floor(s / 60)}分${s % 60 ? (s % 60) + '秒' : ''}` : `${s}秒`;
-const genLevel = ms => ms <= 0 ? {c:'var(--dead)',t:'■ 停止'} : ms < 6*H ? {c:'var(--crit)',t:'‼ もうすぐ切れる',crit:1} : ms < 24*H ? {c:'var(--bad)',t:'! 残りわずか'} : {c:'var(--ok)',t:'⚡ 稼働中'};
+const genLevel = ms => ms <= 0 ? {c:'var(--dead)',t:'■ 停止'} : ms < 6*H ? {c:'var(--crit)',t:'‼ もうすぐ切れる',crit:1} : ms < 24*H ? {c:'var(--bad)',t:'! 残りわずか'} : {c:'var(--ok)',t:'⚡︎ 稼働中'};
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const newCode = () => { const a = new Uint32Array(8); crypto.getRandomValues(a); return [...a].map(n => CODE_CHARS[n % CODE_CHARS.length]).join(''); };
 const newId = () => doc(collection(db, '_')).id;
@@ -299,12 +309,12 @@ function renderTimers() {
     : (a, b) => where(baseOf(a.baseId)).localeCompare(where(baseOf(b.baseId))) || a.expiresAt - b.expiresAt);
   $('#list').innerHTML = ts.length ? ts.map(t => {
     if (t.isGen) return genCard(t, t0, true);
-    const ms = t.expiresAt - t0, L = level(ms), pct = Math.max(0, Math.min(100, ms / (t.durMin * MIN) * 100));
+    const ms = t.expiresAt - t0, L = level(ms);
     return `<article class="card${sel.has(t.id) ? ' sel' : ''}" style="--c:${L.c}">
-      <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge${L.crit ? ' crit' : ''}">${L.t}</span></div>
+      <div class="chead">${ICON[t.type] || ICON.other}<div><h3>${esc(t.label)}</h3><div class="where">${esc(where(baseOf(t.baseId)))}</div></div><span class="badge">${L.t}</span></div>
       <div class="remain num">${remHTML(ms)}</div>
-      <div class="prog" role="progressbar" aria-label="残り時間の割合" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
-      <div class="meta"><span>消滅予定：<b class="num">${fmtDate(t.expiresAt)}</b></span><span>最終更新：${esc(t.by)}（ゲーム内 ${fmtDate(t.gameAt)}／記録 ${fmtDate(t.appAt)}）</span></div>
+      ${gauge(pctOf(ms, t.durMin * MIN))}
+      <div class="meta"><span class="when"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅</span><span>最終更新 ${esc(t.by)}（記録 ${fmtDate(t.appAt)}）</span></div>
       <div class="acts"><label><input type="checkbox" data-sel="${esc(t.id)}" ${sel.has(t.id) ? 'checked' : ''}>選ぶ</label><button data-man="${esc(t.id)}">残り時間を入力</button><button class="pri" data-up="${esc(t.id)}">更新</button></div>
     </article>`;
   }).join('') : `<div class="empty">タイマーがありません。「拠点ごと」の表示から拠点を登録してください。</div>`;
@@ -315,13 +325,13 @@ $('#list').addEventListener('change', e => { const id = e.target.dataset.sel; if
 $('#list').addEventListener('click', e => { const u = e.target.dataset.up, m = e.target.dataset.man, fu = e.target.dataset.fuel; if (u) confirmUpdate([u]); if (m) manualInput(m); if (fu) recordFuel(fu); });
 const fuelText = g => Object.entries(g.counts || {}).filter(([, n]) => n > 0).map(([k, n]) => `${esc(fuelOf(k).label)} ${n}個`).join('・');
 function genCard(g, t0, showWhere) {
-  const ms = g.expiresAt - t0, L = genLevel(ms), total = fuelSec(g.counts) * 1000, pct = total > 0 ? Math.max(0, Math.min(100, ms / total * 100)) : 0;
+  const ms = g.expiresAt - t0, L = genLevel(ms);
   const cnt = fuelText(g);
   return `<article class="card" style="--c:${hasFuel(g) ? L.c : 'var(--dead)'}">
-    <div class="chead"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="5" y="9" width="26" height="20" rx="3" fill="#1d2b3a" stroke="#f2c94c" stroke-width="2"/><path d="M19 12l-5 8h5l-2 7 6-9h-5z" fill="#f2c94c"/></svg><div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge${L.crit ? ' crit' : ''}">${L.t}</span>` : ''}</div>
-    ${hasFuel(g) ? `<div class="remain num">${ms > 0 ? remHTML(ms) : '燃料切れ'}</div>
-    <div class="prog" role="progressbar" aria-label="燃料の残り" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
-    <div class="meta"><span>燃料切れの予定：<b class="num">${fmtDate(g.expiresAt)}</b></span><span>記録したとき：${cnt}</span><span>最終記録：${esc(g.by)}（${fmtDate(g.appAt)}）</span></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
+    <div class="chead">${ICON.power}<div><h3>${esc(g.name)}</h3>${showWhere ? `<div class="where">${esc(where(baseOf(g.baseId)))}</div>` : ''}</div>${hasFuel(g) ? `<span class="badge">${L.t}</span>` : ''}</div>
+    ${hasFuel(g) ? `<div class="remain num">${remHTML(ms, '燃料切れ')}</div>
+    ${gauge(pctOf(ms, fuelSec(g.counts) * 1000), '燃料の残り')}
+    <div class="meta"><span class="when"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる</span><span>${cnt}・最終記録 ${esc(g.by)}（${fmtDate(g.appAt)}）</span></div>` : '<div class="meta">燃料をまだ記録していません</div>'}
     <div class="acts"><span style="margin-right:auto"></span><button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div>
   </article>`;
 }
@@ -487,6 +497,11 @@ const dinoPreset = () => presets().find(p => p.type === 'dino') || DEF_PRESETS.f
 const dinoOf = bid => timers.find(t => t.baseId === bid && t.type === 'dino');
 const baseTimers = bid => timers.filter(t => t.baseId === bid).sort((x, y) => x.expiresAt - y.expiresAt);
 const worstOf = id => Math.min(...timers.filter(t => t.baseId === id).map(t => t.expiresAt), ...gens.filter(g => g.baseId === id && hasFuel(g)).map(g => g.expiresAt), Infinity);
+// いちばん期限が近いものの、残りの割合
+const worstPct = (bs, w, t0) => {
+  const at = x => x.expiresAt === w && bs.some(b => b.id === x.baseId), t = timers.find(at), g = gens.find(x => hasFuel(x) && at(x));
+  return t ? pctOf(w - t0, t.durMin * MIN) : g ? pctOf(w - t0, fuelSec(g.counts) * 1000) : 0;
+};
 const edgeOf = (w, t0) => w === Infinity ? 'var(--line)' : w <= t0 ? 'var(--dead)' : level(w - t0).c;
 const mapOrder = m => MAPS.includes(m) ? MAPS.indexOf(m) : 99;
 const ago = at => { if (!at) return '—'; const ms = now() - at; return ms < H ? `${Math.max(1, Math.floor(ms / MIN))}分前` : ms < D ? `${Math.floor(ms / H)}時間前` : `${Math.floor(ms / D)}日前`; };
@@ -520,13 +535,14 @@ function renderBases() {
     $('#baseList').innerHTML = maps.length ? maps.map(m => {
       const bs = bases.filter(b => b.map === m), cs = charsOn(m), w = Math.min(...bs.map(b => worstOf(b.id)), Infinity);
       return `<button class="mapcard" data-map="${esc(m)}" style="--c:${edgeOf(w, t0)}"><span class="mt"><b>${esc(m)}</b>${cs.length ? '<span class="cmark">★ キャラ</span>' : ''}<span class="arrow">›</span></span>
-        <span class="small">${bs.length ? `拠点 ${bs.length}か所・${w === Infinity ? 'タイマーなし' : `いちばん近い期限：<b class="num" style="color:var(--c)">${remTxt(w - t0)}</b>`}` : '拠点なし'}</span>
+        <span class="small">${bs.length ? `拠点 ${bs.length}か所・${w === Infinity ? 'タイマーなし' : 'いちばん近い期限'}` : '拠点なし'}</span>
+        ${w === Infinity ? '' : `<span class="rem num">${remHTML(w - t0)}</span>${gauge(worstPct(bs, w, t0))}`}
         ${cs.length ? `<span class="chere">いるキャラ：${cs.map(c => esc(c.name)).join('、')}</span>` : ''}</button>`;
     }).join('') : `<div class="empty">拠点がまだありません。${canAdd() ? '「＋ 拠点を登録」から、建材・ペット・発電機までまとめて登録できます。' : ''}</div>`;
     return;
   }
   const bs = bases.filter(b => b.map === openMap).sort((a, b) => worstOf(a.id) - worstOf(b.id)), here = charsOn(openMap);
-  $('#baseList').innerHTML = `<h2 class="mapname">${esc(openMap)}（${bs.length}か所）</h2>
+  $('#baseList').innerHTML = `<h2 class="mapname">${esc(openMap)}<small>${bs.length}か所</small></h2>
     ${here.length ? `<p class="chere">★ このマップにいるキャラ：${here.map(c => esc(c.name) + (c.server ? `（サーバー ${esc(c.server)}）` : '')).join('、')}</p>` : ''}
     ${bs.length ? bs.map(b => baseCard(b, t0)).join('') : '<div class="empty">このマップには拠点がありません。</div>'}`;
 }
@@ -536,24 +552,24 @@ function baseCard(b, t0) {
   const ed = editing.has(b.id), id = esc(b.id), picked = ts.filter(t => sel.has(t.id)).length;
   const info = [b.patrolCount > 0 ? `巡回 ${b.patrolCount}か所` : '', b.patrol ? '巡回：' + b.patrol : '', b.memo || '', b.petsMemo ? 'ペットのメモ：' + b.petsMemo : ''].filter(Boolean);
   const tRows = ts.map(t => {
-    const ms = t.expiresAt - t0, L = level(ms), pct = t.durMin > 0 ? Math.max(0, Math.min(100, ms / (t.durMin * MIN) * 100)) : 0, on = sel.has(t.id);
-    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${t.type === 'dino' ? '🦖' : '🏠'} ${esc(t.label)}</b></label><span class="badge${L.crit ? ' crit' : ''}">${L.t}</span></div>
-      <div class="rem num">${remTxt(ms)}</div><div class="prog"><i style="width:${pct}%"></i></div><div class="small">消滅予定 ${fmtDate(t.expiresAt)}・最終更新 ${esc(t.by)}</div>
-      <div class="acts end">${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div>`;
+    const ms = t.expiresAt - t0, L = level(ms), on = sel.has(t.id);
+    return `<div class="brow${on ? ' sel' : ''}" style="--c:${L.c}"><div class="t"><label class="pick"><input type="checkbox" data-sel="${esc(t.id)}"${on ? ' checked' : ''}><b>${ICON[t.type] || ICON.other}${esc(t.label)}</b></label><span class="badge">${L.t}</span></div>
+      <div class="rem num">${remHTML(ms)}</div>${gauge(pctOf(ms, t.durMin * MIN))}
+      <div class="acts end"><span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(t.expiresAt)}</b> に消滅<br>最終更新 ${esc(t.by)}</span>${ed && canDel() ? `<button class="danger" data-dt="${esc(t.id)}">削除</button>` : ''}<button data-man="${esc(t.id)}">残りを入力</button></div></div>`;
   }).join('');
   const gRows = gs.map(g => {
     const ms = g.expiresAt - t0, L = genLevel(ms), f = hasFuel(g);
-    return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>⚡ ${esc(g.name)}</b>${f ? `<span class="badge${L.crit ? ' crit' : ''}">${L.t}</span>` : ''}</div>
-      ${f ? `<div class="rem num">${ms > 0 ? remTxt(ms) : '燃料切れ'}</div><div class="small">燃料切れの予定 ${fmtDate(g.expiresAt)}・${fuelText(g)}</div>` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}
-      <div class="acts end">${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div>`;
+    return `<div class="brow" style="--c:${f ? L.c : 'var(--dead)'}"><div class="t"><b>${ICON.power}${esc(g.name)}</b>${f ? `<span class="badge">${L.t}</span>` : ''}</div>
+      ${f ? `<div class="rem num">${remHTML(ms, '燃料切れ')}</div>${gauge(pctOf(ms, fuelSec(g.counts) * 1000), '燃料の残り')}` : '<div style="color:var(--warn)">燃料をまだ記録していません</div>'}
+      <div class="acts end">${f ? `<span class="when${ed ? ' wide' : ''}"><b class="num">${fmtDate(g.expiresAt)}</b> に切れる<br>${fuelText(g)}</span>` : ''}${ed && canDel() ? `<button class="danger" data-dg="${esc(g.id)}">削除</button>` : ''}${ed && canAdd() ? `<button data-rg="${esc(g.id)}">名前</button>` : ''}<button class="pri" data-fuel="${esc(g.id)}">燃料を記録</button></div></div>`;
   }).join('');
-  const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(millis(b.petsFedAt))}）` : '<span style="color:#ff9b9b">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
-  return `<div class="panel" style="border-left:6px solid ${edgeOf(worstOf(b.id), t0)}">
-    <div class="trow top0"><div><h2>サーバー <span class="num">${esc(b.server)}</span>${b.name ? '　' + esc(b.name) : ''}</h2>${info.map(x => `<div class="patrol">${esc(x)}</div>`).join('')}</div>
+  const pets = b.petsOut ? `<b style="color:var(--warn)">出している</b>・${b.petsFed ? `エサやり済み（${ago(millis(b.petsFedAt))}）` : '<span style="color:#ffa3b8">エサやりまだ</span>'}${dinoOf(b.id) ? '' : '<span class="small">（恐竜のタイマーなし）</span>'}` : '<b>しまっている</b>';
+  return `<div class="panel" style="border-color:${edgeOf(worstOf(b.id), t0)}">
+    <div class="trow top0"><div>${b.name ? `<div class="srv">サーバー <span class="num">${esc(b.server)}</span></div><h2 class="bname">${esc(b.name)}</h2>` : `<h2 class="bname">サーバー <span class="num">${esc(b.server)}</span></h2>`}${info.map(x => `<div class="patrol">${esc(x)}</div>`).join('')}</div>
       ${canAdd() || canDel() ? `<button data-ed="${id}"${ed ? ' class="pri"' : ''}>${ed ? '完了' : '編集'}</button>` : ''}</div>
     ${ed && canAdd() ? `<button class="full" data-eb="${id}">拠点の情報を変える</button>` : ''}
     ${tRows}
-    ${ts.length ? `<div class="row">${ts.length > 1 ? `<button data-all="${id}">${picked === ts.length ? 'チェックを外す' : 'すべてチェック'}</button>` : ''}<button class="pri grow" data-upsel="${id}"${picked ? '' : ' disabled'}>${picked ? `チェックしたものを更新（${picked}件）` : '更新するものにチェック'}</button></div>` : ''}
+    ${ts.length ? `<div class="row">${ts.length > 1 ? `<button data-all="${id}">${picked === ts.length ? 'チェックを外す' : 'すべてチェック'}</button>` : ''}<button class="pri grow" data-upsel="${id}"${picked ? '' : ' disabled'}>${picked ? `チェックした${picked}件を更新` : '更新するものにチェック'}</button></div>` : ''}
     ${gRows}
     <div class="pets"><span>恐竜・ペット：${pets}</span><button data-pets="${id}">変える</button></div>
     ${canAdd() ? `<div class="row" style="margin-top:8px"><button data-at="${id}">＋ タイマー</button><button data-ag="${id}">＋ 発電機</button></div>` : ''}
@@ -750,7 +766,7 @@ function renderHome() {
   const list = sortedTeams(), sum = f => list.reduce((s, t) => s + (spaces[t.id] ? f(spaces[t.id]) : 0), 0);
   const tn = sum(s => near(s.exp)), td = sum(s => dead(s.exp));
   const cnt = (n, d) => (n ? `　<span style="color:var(--bad)">24時間以内 ${n}件</span>` : '') + (d ? `　<span style="color:var(--sub)">期限切れ ${d}件</span>` : '');
-  $('#homeBases').innerHTML = `<p style="margin:0 0 8px"><b>登録拠点　合計 ${sum(s => s.bases)}件</b>${cnt(tn, td) || '<br><span class="small">期限が近いものはありません</span>'}</p>
+  $('#homeBases').innerHTML = `<p style="margin:0 0 8px"><span class="count">登録拠点<b class="num">${sum(s => s.bases)}</b>件</span><br>${(tn || td) ? `<span class="count sm">${tn ? `<span style="color:var(--bad)">24時間以内<b class="num">${tn}</b>件</span>　` : ''}${td ? `<span style="color:var(--sub)">期限切れ<b class="num">${td}</b>件</span>` : ''}</span>` :  '<span class="small">期限が近いものはありません</span>'}</p>
     ${list.map(t => { const s = spaces[t.id]; return `<button class="line" data-space="${esc(t.id)}"><span>${esc(t.personal ? '個人' : `チーム「${t.name}」`)}　${s ? `${s.bases}件${cnt(near(s.exp), dead(s.exp))}` : '読み込み中…'}</span><span class="arrow">›</span></button>`; }).join('')}`;
   $('#homeChars').innerHTML = chars.length ? `<p style="margin:0 0 4px"><b>キャラ ${chars.length}人</b></p>${chars.slice().sort((a, b) => a.uploaded - b.uploaded || mapOrder(a.map) - mapOrder(b.map)).slice(0, 6).map(c => `<div>・${esc(c.name)}：${c.uploaded ? 'アップロード中' : esc(c.map)}</div>`).join('')}${chars.length > 6 ? `<div class="small">ほか ${chars.length - 6}人</div>` : ''}` : '<p class="small">キャラはまだ登録されていません。</p>';
 }
@@ -817,10 +833,10 @@ function renderChars() {
   Object.entries(c.bosses).filter(([k, v]) => v > 0 && k.includes('|') && !k.startsWith('extra|')).forEach(([k, v]) => (byMap[k.split('|')[0]] ||= []).push(bossText(k, v)));
   const bossMaps = Object.keys(byMap).sort((a, b) => mapOrder(a) - mapOrder(b));
   $('#charView').innerHTML = `<div class="bar"><button data-list>‹ キャラ一覧</button></div>
-    <div class="panel" style="border-left:6px solid ${c.uploaded ? 'var(--dead)' : 'var(--warn)'}"><div class="trow top0"><h2>${esc(c.name)}</h2><button data-edit>変える</button></div>
+    <div class="panel" style="border-color:${c.uploaded ? 'var(--dead)' : 'var(--warn)'}"><div class="trow top0"><h2>${esc(c.name)}</h2><button data-edit>変える</button></div>
       <div class="small">今いるところ</div><b${c.uploaded ? '' : ' class="chere"'}>${esc(charPlace(c))}</b>
       <div class="small">トライブに入っているマップ</div><div>${tribe.length ? tribe.map(esc).join('、') : 'まだ入れていません'}</div><div class="small">記録した日：${fmtDate(c.at)}</div></div>
-    <div class="panel" style="border-left:6px solid var(--acc)"><div class="trow top0"><h2>ボスとレベル上限</h2><button class="pri" data-boss>ボスを記録</button></div>
+    <div class="panel" style="border-color:var(--acc)"><div class="trow top0"><h2>ボスとレベル上限</h2><button class="pri" data-boss>ボスを記録</button></div>
       <b>レベル上限：Lv <span class="num">${levelCap(c.bosses)}</span>（最大 ${MAX_CAP}）</b>
       ${bossMaps.length ? bossMaps.map(m => `<div class="brow"><b style="color:var(--acc)">${esc(m)}</b><div>${byMap[m].map(esc).join('、')}</div></div>`).join('') : '<p class="small">倒したボスはまだ入れていません。</p>'}
       ${ex.length ? `<div class="small">ほか：${ex.map(esc).join('、')}</div>` : ''}</div>`;
